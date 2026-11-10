@@ -13,7 +13,7 @@
 - `[blocksync]` release the block pool's requesters when the pool stops, so blocks
   parked in them, or delivered late for in-flight requests, are no longer kept in
   memory after the switch to consensus
-  ([\#PENDING](https://github.com/cometbft/cometbft/pull/PENDING))
+  ([\#6150](https://github.com/cometbft/cometbft/pull/6150))
 - `[cmd]` reject negative `--v` and `--n` counts in `cometbft testnet` with an error instead of panicking
   ([\#6139](https://github.com/cometbft/cometbft/pull/6139))
 - `[libs/autofile]` unregister the SIGHUP handler in `AutoFile.Close` so a later SIGHUP no longer panics the process with "send on closed channel"

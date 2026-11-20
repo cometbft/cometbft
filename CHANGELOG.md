@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## Unreleased
+
+### BUG FIXES
+
+- `[types/time]` require cumulative power strictly greater than half of the
+  included power in `WeightedMedian`, so a validator with less than 1/3 of the
+  power cannot set the median time of a minimum-quorum commit and halt the chain
+  ([GHSA-xhmq-g59g-c4cv](https://github.com/cometbft/cometbft/security/advisories/GHSA-xhmq-g59g-c4cv)) (state-breaking)
+
 ## v0.38.26
 
 *August 12, 2026*

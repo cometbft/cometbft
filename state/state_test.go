@@ -1205,6 +1205,38 @@ func TestMedianTime(t *testing.T) {
 
 		medianTime, err := sm.MedianTime(commit, vals)
 		require.NoError(t, err)
-		require.Equal(t, medianTime, now)
+		require.Equal(t, medianTime, now.Add(1*time.Minute))
+	})
+
+	t.Run("nil precommits excluded from median time", func(t *testing.T) {
+		now := time.Now()
+		// val3 sends a Nil precommit with a far-past timestamp. Nil votes do
+		// not justify the block (VerifyCommit ignores them), so they must not
+		// influence the median time. Excluding it, the median is now+1min; if it
+		// were counted the median would skew to now.
+		commit := &types.Commit{
+			Height: 1,
+			Signatures: []types.CommitSig{
+				{
+					BlockIDFlag:      types.BlockIDFlagCommit,
+					ValidatorAddress: val1.Address,
+					Timestamp:        now,
+				},
+				{
+					BlockIDFlag:      types.BlockIDFlagCommit,
+					ValidatorAddress: val2.Address,
+					Timestamp:        now.Add(1 * time.Minute),
+				},
+				{
+					BlockIDFlag:      types.BlockIDFlagNil,
+					ValidatorAddress: val3.Address,
+					Timestamp:        now.Add(-100 * time.Minute),
+				},
+			},
+		}
+
+		medianTime, err := sm.MedianTime(commit, vals)
+		require.NoError(t, err)
+		require.Equal(t, now.Add(1*time.Minute), medianTime)
 	})
 }

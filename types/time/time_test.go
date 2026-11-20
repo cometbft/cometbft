@@ -54,3 +54,20 @@ func TestWeightedMedian(t *testing.T) {
 	assert.Equal(t, true, (median.After(t1) || median.Equal(t1)) &&
 		(median.Before(t4) || median.Equal(t4)))
 }
+
+// With total power T=3k+1 and a minimum quorum of 2k+1, a faulty validator
+// holding k power (< T/3) must not be able to select the median on its own.
+func TestWeightedMedianFaultyPowerAtHalfBoundary(t *testing.T) {
+	t1 := Now()
+	old := t1.Add(-24 * time.Hour)
+	t2 := t1.Add(5 * time.Second)
+
+	m := []*WeightedTime{
+		NewWeightedTime(old, 1), // faulty process
+		NewWeightedTime(t1, 1),  // correct process
+		NewWeightedTime(t2, 1),  // correct process
+	}
+
+	median := WeightedMedian(m, 3)
+	assert.Equal(t, t1, median)
+}

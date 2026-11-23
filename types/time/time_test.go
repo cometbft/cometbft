@@ -71,3 +71,19 @@ func TestWeightedMedianFaultyPowerAtHalfBoundary(t *testing.T) {
 	median := WeightedMedian(m, 3)
 	assert.Equal(t, t1, median)
 }
+
+// WeightedMedianLegacy keeps the pre-fix inclusive crossing, so patched nodes can
+// still validate blocks that unpatched proposers built with it.
+func TestWeightedMedianLegacyKeepsInclusiveCrossing(t *testing.T) {
+	t1 := Now()
+	old := t1.Add(-24 * time.Hour)
+	t2 := t1.Add(5 * time.Second)
+
+	m := []*WeightedTime{
+		NewWeightedTime(old, 1),
+		NewWeightedTime(t1, 1),
+		NewWeightedTime(t2, 1),
+	}
+	assert.Equal(t, old, WeightedMedianLegacy(m, 3))
+	assert.Equal(t, t1, WeightedMedian(m, 3))
+}

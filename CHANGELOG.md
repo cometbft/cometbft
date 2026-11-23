@@ -40,6 +40,11 @@
 - `[p2p]` fix `TestSwitchStopPeerForError` panicking on repeated runs
   with a duplicate Prometheus collector registration
   ([\#6132](https://github.com/cometbft/cometbft/pull/6132))
+- `[state]` accept a block time that matches either the new median or the
+  pre-fix median when validating, while proposers keep using the new median. This
+  lets patched nodes replay the block an upgrade stopped at, sync blocks built
+  before the upgrade, and follow unpatched proposers during a rolling upgrade
+  ([GHSA-xhmq-g59g-c4cv](https://github.com/cometbft/cometbft/security/advisories/GHSA-xhmq-g59g-c4cv))
 
 ### IMPROVEMENTS
 

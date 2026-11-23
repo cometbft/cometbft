@@ -1239,4 +1239,34 @@ func TestMedianTime(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, now.Add(1*time.Minute), medianTime)
 	})
+
+	t.Run("nil precommits excluded from the pre-fix median time", func(t *testing.T) {
+		now := time.Now()
+		// The pre-fix rule on this line already ignored Nil votes; only its crossing was
+		// inclusive. Counting val3's Nil vote would move the median to now+1min.
+		commit := &types.Commit{
+			Height: 1,
+			Signatures: []types.CommitSig{
+				{
+					BlockIDFlag:      types.BlockIDFlagCommit,
+					ValidatorAddress: val1.Address,
+					Timestamp:        now,
+				},
+				{
+					BlockIDFlag:      types.BlockIDFlagCommit,
+					ValidatorAddress: val2.Address,
+					Timestamp:        now.Add(1 * time.Minute),
+				},
+				{
+					BlockIDFlag:      types.BlockIDFlagNil,
+					ValidatorAddress: val3.Address,
+					Timestamp:        now.Add(100 * time.Minute),
+				},
+			},
+		}
+
+		legacyTime, err := sm.MedianTimeLegacy(commit, vals)
+		require.NoError(t, err)
+		require.Equal(t, now, legacyTime)
+	})
 }

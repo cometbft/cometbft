@@ -10,6 +10,11 @@
   included power in `WeightedMedian`, so a validator with less than 1/3 of the
   power cannot set the median time of a minimum-quorum commit and halt the chain
   ([GHSA-xhmq-g59g-c4cv](https://github.com/cometbft/cometbft/security/advisories/GHSA-xhmq-g59g-c4cv)) (state-breaking)
+- `[state]` accept a block time that matches either the new median or the
+  pre-fix median when validating, while proposers keep using the new median. This
+  lets patched nodes replay the block an upgrade stopped at, sync blocks built
+  before the upgrade, and follow unpatched proposers during a rolling upgrade
+  ([GHSA-xhmq-g59g-c4cv](https://github.com/cometbft/cometbft/security/advisories/GHSA-xhmq-g59g-c4cv))
 
 ### IMPROVEMENTS
 

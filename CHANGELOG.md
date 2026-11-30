@@ -36,6 +36,9 @@
 - `[p2p]` fix `TestSwitchStopPeerForError` panicking on repeated runs
   with a duplicate Prometheus collector registration
   ([\#6132](https://github.com/cometbft/cometbft/pull/6132))
+- `[consensus]` fix startup handshake panicking when recovering from a crash
+  after saving the first block on chains configured with `InitialHeight > 1`
+  ([\#6174](https://github.com/cometbft/cometbft/pull/6174))
 
 ### IMPROVEMENTS
 

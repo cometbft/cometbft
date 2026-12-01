@@ -443,6 +443,45 @@ func TestTxSearchDeprecatedIndexing(t *testing.T) {
 	}
 }
 
+func TestTxSearchRedundantRangeConditions(t *testing.T) {
+	indexer := NewTxIndex(db.NewMemDB())
+
+	txResult := txResultWithEvents([]abci.Event{
+		{Type: "account", Attributes: []abci.EventAttribute{{Key: "number", Value: "5", Index: true}}},
+	})
+	err := indexer.Index(txResult)
+	require.NoError(t, err)
+
+	// Conditions are ANDed, so a later, looser bound on the same key must not
+	// replace an earlier, tighter one.
+	testCases := []struct {
+		q     string
+		found bool
+	}{
+		{q: "account.number > 6 AND account.number > 1", found: false},
+		{q: "account.number > 1 AND account.number > 6", found: false},
+		{q: "account.number >= 5 AND account.number > 5", found: false},
+		{q: "account.number < 3 AND account.number < 10", found: false},
+		{q: "account.number <= 5 AND account.number < 5", found: false},
+		{q: "account.number > 1 AND account.number > 4", found: true},
+		{q: "account.number >= 5 AND account.number >= 1", found: true},
+		{q: "account.number <= 5 AND account.number < 10", found: true},
+	}
+
+	ctx := context.Background()
+	for _, tc := range testCases {
+		t.Run(tc.q, func(t *testing.T) {
+			results, err := indexer.Search(ctx, query.MustCompile(tc.q))
+			require.NoError(t, err)
+			if tc.found {
+				require.Len(t, results, 1)
+			} else {
+				require.Empty(t, results)
+			}
+		})
+	}
+}
+
 func TestTxSearchOneTxWithMultipleSameTagsButDifferentValues(t *testing.T) {
 	indexer := NewTxIndex(db.NewMemDB())
 

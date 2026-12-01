@@ -33,6 +33,10 @@
   instead of silently dropping the condition and widening the results to
   rows the query explicitly excludes
   ([\#PENDING](https://github.com/cometbft/cometbft/pull/PENDING))
+- `[state]` keep the tightest bound when a `/tx_search` or `/block_search` query
+  has several range conditions on the same key (e.g. `a.b > 10 AND a.b > 3`),
+  instead of letting the last condition replace the earlier ones and widen the results
+  ([\#6177](https://github.com/cometbft/cometbft/pull/6177))
 - `[p2p]` fix `TestSwitchStopPeerForError` panicking on repeated runs
   with a duplicate Prometheus collector registration
   ([\#6132](https://github.com/cometbft/cometbft/pull/6132))

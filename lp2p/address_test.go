@@ -186,6 +186,19 @@ func TestNetAddressFromPeer(t *testing.T) {
 		require.Equal(t, uint16(5678), netAddr.Port)
 	})
 
+	t.Run("ipv6", func(t *testing.T) {
+		addr, err := AddressToMultiAddr("[::1]:5678", TransportQUIC)
+		require.NoError(t, err)
+		require.Equal(t, "/ip6/::1/udp/5678/quic-v1", addr.String())
+
+		addrInfo := peer.AddrInfo{ID: peerID, Addrs: []ma.Multiaddr{addr}}
+
+		netAddr, err := netAddressFromPeer(addrInfo)
+		require.NoError(t, err)
+		require.True(t, net.ParseIP("::1").Equal(netAddr.IP))
+		require.Equal(t, uint16(5678), netAddr.Port)
+	})
+
 	t.Run("unresolvable", func(t *testing.T) {
 		addr, err := AddressToMultiAddr("this-host-does-not-exist.invalid:5678", TransportQUIC)
 		require.NoError(t, err)

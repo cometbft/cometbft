@@ -20,6 +20,8 @@
   ([\#6101](https://github.com/cometbft/cometbft/issues/6101))
 - `[rpc]` reject out-of-range `/genesis_chunked` indices that wrap to a negative int instead of panicking
   ([\#6070](https://github.com/cometbft/cometbft/pull/6070))
+- `[lp2p]` fix `netAddressFromPeer` rejecting IPv6 peer addresses such as `/ip6/::1/udp/5678/quic-v1`
+  ([\#6181](https://github.com/cometbft/cometbft/pull/6181))
 - `[lp2p]` size the system-wide connection limit in custom limits mode from `max_peers` instead of `max_peer_streams`
   ([\#6074](https://github.com/cometbft/cometbft/pull/6074))
 - `[lp2p]` fix flaky MsgBytesFilter test by avoiding broadcast race

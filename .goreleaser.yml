@@ -6,7 +6,7 @@ env:
 
 builds:
   - id: "cometbft"
-    main: ./cmd/cometbft/main.go
+    main: ./cmd/cometbft
     ldflags:
       - -s -w
     env:

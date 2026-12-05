@@ -38,7 +38,7 @@ func TestModuleVersion(t *testing.T) {
 				Main: debug.Module{Path: "example.com/chain"},
 				Deps: []*debug.Module{{Path: modulePath, Version: "v0.38.27", Replace: &debug.Module{Path: "../cometbft"}}},
 			},
-			want: "0.38.27",
+			want: "",
 		},
 		"application importing cometbft": {
 			info: &debug.BuildInfo{

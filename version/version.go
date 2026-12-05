@@ -51,8 +51,8 @@ func semVer() string {
 var pseudoVersion = regexp.MustCompile(`[-.]\d{14}-[0-9a-f]{12}(\+|$)`)
 
 // moduleVersion returns the CometBFT module version recorded in info, without
-// the leading "v", or "" if info records none. A replace directive with a
-// version, such as a fork, wins over the required version.
+// the leading "v", or "" if info records none. A replace directive decides the
+// version: a fork reports its own version, a local path reports none.
 func moduleVersion(info *debug.BuildInfo) string {
 	mods := append([]*debug.Module{&info.Main}, info.Deps...)
 	for _, m := range mods {
@@ -60,7 +60,9 @@ func moduleVersion(info *debug.BuildInfo) string {
 			continue
 		}
 		v := m.Version
-		if m.Replace != nil && m.Replace.Version != "" {
+		if m.Replace != nil {
+			// A path replace builds local code that the required version does
+			// not describe, so it reports no version.
 			v = m.Replace.Version
 		}
 		// "(devel)" and pseudo-versions come from untagged builds, and their

@@ -1,6 +1,7 @@
 package version
 
 import (
+	"regexp"
 	"runtime/debug"
 	"strings"
 )
@@ -45,20 +46,29 @@ func semVer() string {
 	return fallbackSemVer
 }
 
+// pseudoVersion matches the timestamp and commit suffix of a Go
+// pseudo-version, such as v0.40.2-0.20261203062328-1a839d6982a5.
+var pseudoVersion = regexp.MustCompile(`[-.]\d{14}-[0-9a-f]{12}(\+|$)`)
+
 // moduleVersion returns the CometBFT module version recorded in info, without
-// the leading "v", or "" if info records none.
+// the leading "v", or "" if info records none. A replace directive with a
+// version, such as a fork, wins over the required version.
 func moduleVersion(info *debug.BuildInfo) string {
 	mods := append([]*debug.Module{&info.Main}, info.Deps...)
 	for _, m := range mods {
 		if m == nil || m.Path != modulePath {
 			continue
 		}
-		// "(devel)" and v0.0.0 pseudo-versions come from untagged builds and
-		// say nothing about the release.
-		if m.Version == "" || m.Version == "(devel)" || strings.HasPrefix(m.Version, "v0.0.0-") {
+		v := m.Version
+		if m.Replace != nil && m.Replace.Version != "" {
+			v = m.Replace.Version
+		}
+		// "(devel)" and pseudo-versions come from untagged builds, and their
+		// base tag can belong to another release line.
+		if v == "" || v == "(devel)" || pseudoVersion.MatchString(v) {
 			return ""
 		}
-		return strings.TrimPrefix(m.Version, "v")
+		return strings.TrimPrefix(v, "v")
 	}
 	return ""
 }

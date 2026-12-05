@@ -20,9 +20,6 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
 
-      # Similar check to ./release-version.yml, but enforces this when pushing
-      # tags. The ./release-version.yml check can be bypassed and is mainly
-      # present for informational purposes.
       - name: Generate release notes
         run: |
           VERSION="${GITHUB_REF#refs/tags/}"

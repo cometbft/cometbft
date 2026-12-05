@@ -8,6 +8,7 @@
 
 ### BUG FIXES
 
+- `[version]` read `TMCoreSemVer` from the Go build info, so a CometBFT build reports its tag and an application reports the CometBFT version it requires, instead of a constant that is not bumped at release; remove the release workflow's version check, which compared the tag against that constant
 - `[abci/server]` close the responses channel when a socket connection ends so its `handleResponses` goroutine exits instead of leaking
   ([\#6111](https://github.com/cometbft/cometbft/pull/6111))
 - `[cmd]` reject negative `--v` and `--n` counts in `cometbft testnet` with an error instead of panicking

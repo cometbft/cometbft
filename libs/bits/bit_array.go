@@ -193,6 +193,10 @@ func (bA *BitArray) not() *BitArray {
 	for i := 0; i < len(c.Elems); i++ {
 		c.Elems[i] = ^c.Elems[i]
 	}
+	// clear the padding bits past bA.Bits in the last element
+	if c.Bits%64 != 0 && len(c.Elems) == numElements(c.Bits) {
+		c.Elems[len(c.Elems)-1] &= (uint64(1) << uint(c.Bits%64)) - 1
+	}
 	return c
 }
 

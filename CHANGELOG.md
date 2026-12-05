@@ -45,6 +45,7 @@
   lets patched nodes replay the block an upgrade stopped at, sync blocks built
   before the upgrade, and follow unpatched proposers during a rolling upgrade
   ([GHSA-xhmq-g59g-c4cv](https://github.com/cometbft/cometbft/security/advisories/GHSA-xhmq-g59g-c4cv))
+- `[version]` read `TMCoreSemVer` from the Go build info instead of a constant that is not bumped at release, and remove the release workflow checks that compared tags against it
 
 ### IMPROVEMENTS
 

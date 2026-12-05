@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.38.27
+
+*December 5, 2026*
+
 ### BUG FIXES
 
 - `[types/time]` require cumulative power strictly greater than half of the

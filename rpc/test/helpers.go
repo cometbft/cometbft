@@ -2,10 +2,12 @@ package rpctest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	abci "github.com/cometbft/cometbft/abci/types"
@@ -126,11 +128,7 @@ func StartTendermint(app abci.Application, opts ...func(*Options)) *nm.Node {
 	for _, opt := range opts {
 		opt(&nodeOpts)
 	}
-	node := NewTendermint(app, &nodeOpts)
-	err := node.Start()
-	if err != nil {
-		panic(err)
-	}
+	node := startWithFreshPorts(app, &nodeOpts)
 
 	// wait for rpc
 	waitForRPC()
@@ -141,6 +139,29 @@ func StartTendermint(app abci.Application, opts ...func(*Options)) *nm.Node {
 	}
 
 	return node
+}
+
+// maxStartAttempts bounds how often startWithFreshPorts retries.
+const maxStartAttempts = 5
+
+// startWithFreshPorts starts a node, retrying with new ports when a listen
+// address is taken. randPort only reserves a port until it returns, so a test
+// package running in parallel can bind it before the node does.
+func startWithFreshPorts(app abci.Application, opts *Options) *nm.Node {
+	for attempt := 1; ; attempt++ {
+		node := NewTendermint(app, opts)
+		err := node.Start()
+		if err == nil {
+			return node
+		}
+		if !errors.Is(err, syscall.EADDRINUSE) || attempt == maxStartAttempts {
+			panic(err)
+		}
+		os.RemoveAll(node.Config().RootDir)
+		forceNewConfig := *opts
+		forceNewConfig.recreateConfig = true
+		opts = &forceNewConfig
+	}
 }
 
 // StopTendermint stops a test CometBFT server, waits until it's stopped and

@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	abci "github.com/cometbft/cometbft/abci/types"
@@ -75,8 +73,7 @@ func makePathname() string {
 		panic(err)
 	}
 	// fmt.Println(p)
-	sep := string(filepath.Separator)
-	return strings.ReplaceAll(p, sep, "_")
+	return sanitizePathname(p)
 }
 
 func randPort() int {

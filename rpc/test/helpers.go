@@ -157,6 +157,9 @@ func startWithFreshPorts(app abci.Application, opts *Options) *nm.Node {
 		if !errors.Is(err, syscall.EADDRINUSE) || attempt == maxStartAttempts {
 			panic(err)
 		}
+		// NewTendermint already started the event bus and indexer and opened
+		// the DBs; OnStop shuts those down even though Start failed.
+		node.OnStop()
 		os.RemoveAll(node.Config().RootDir)
 		forceNewConfig := *opts
 		forceNewConfig.recreateConfig = true

@@ -8,6 +8,9 @@
 
 ### BUG FIXES
 
+- `[abci/client]` use a 2 ms automatic socket flush interval to avoid repeated
+  timer wakeups while the socket writer is busy
+  ([\#6191](https://github.com/cometbft/cometbft/pull/6191))
 - `[abci/server]` close the responses channel when a socket connection ends so its `handleResponses` goroutine exits instead of leaking
   ([\#6111](https://github.com/cometbft/cometbft/pull/6111))
 - `[cmd]` reject negative `--v` and `--n` counts in `cometbft testnet` with an error instead of panicking

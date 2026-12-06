@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	reqQueueSize    = 256 // TODO make configurable
-	flushThrottleMS = 20  // Don't wait longer than...
+	reqQueueSize  = 256 // TODO make configurable
+	flushThrottle = 2 * time.Millisecond
 )
 
 // socketClient is the client side implementation of the Tendermint
@@ -52,7 +52,7 @@ var _ Client = (*socketClient)(nil)
 func NewSocketClient(addr string, mustConnect bool) Client {
 	cli := &socketClient{
 		reqQueue:    make(chan *ReqRes, reqQueueSize),
-		flushTimer:  timer.NewThrottleTimer("socketClient", flushThrottleMS),
+		flushTimer:  timer.NewThrottleTimer("socketClient", flushThrottle),
 		mustConnect: mustConnect,
 
 		addr:    addr,

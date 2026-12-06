@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,7 +122,50 @@ func TestBulk(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func setupClientServer(t *testing.T, app types.Application) (
+// BenchmarkSocketClientAsyncFlush measures automatic batching with a trivial ABCI app.
+func BenchmarkSocketClientAsyncFlush(b *testing.B) {
+	for _, window := range []int{1, 128} {
+		b.Run(fmt.Sprintf("window=%d", window), func(b *testing.B) {
+			_, client := setupClientServer(b, types.BaseApplication{})
+			ctx := b.Context()
+			var flushResponses atomic.Uint64
+			client.SetResponseCallback(func(_ *types.Request, response *types.Response) {
+				if response.GetFlush() != nil {
+					flushResponses.Add(1)
+				}
+			})
+			request := &types.RequestCheckTx{Tx: make([]byte, 512)}
+			pending := make([]*abcicli.ReqRes, window)
+			wait := func(result *abcicli.ReqRes) {
+				if result == nil {
+					return
+				}
+				result.Wait()
+				response := result.Response.GetCheckTx()
+				if response == nil || response.Code != types.CodeTypeOK {
+					b.Fatalf("unexpected CheckTx response: %v", result.Response)
+				}
+			}
+
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				slot := i % window
+				wait(pending[slot])
+				result, err := client.CheckTxAsync(ctx, request)
+				require.NoError(b, err)
+				pending[slot] = result
+			}
+			for _, result := range pending {
+				wait(result)
+			}
+			b.StopTimer()
+			require.NoError(b, client.Error())
+			b.ReportMetric(float64(flushResponses.Load())/float64(b.N), "flushes/tx")
+		})
+	}
+}
+
+func setupClientServer(t testing.TB, app types.Application) (
 	service.Service, abcicli.Client,
 ) {
 	t.Helper()

@@ -928,6 +928,7 @@ func TestMempoolRecheckStopsWhenClientStopped(t *testing.T) {
 	require.Equal(t, 1, mp.Size())
 
 	mockClient.On("CheckTxAsync", mock.Anything, mock.Anything).Return(nil, abciclient.ErrClientStopped).Once()
+	mockClient.On("Flush", mock.Anything).Return(abciclient.ErrClientStopped)
 
 	require.NotPanics(t, mp.recheckTxs)
 	require.True(t, mp.recheck.done())

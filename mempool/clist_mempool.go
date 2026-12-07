@@ -669,10 +669,11 @@ func (mem *CListMempool) recheckTxs() {
 			Type: abci.CheckTxType_Recheck,
 		})
 		if errors.Is(err, abcicli.ErrClientStopped) {
-			// The node is shutting down.
-			mem.recheck.setDone()
+			// The node is shutting down. Stop sending, and let the wait below
+			// finish the recheck, as it does when responses do not arrive.
+			mem.recheck.numPendingTxs.Add(-1)
 			mem.logger.Info("stopped rechecking txs: the app connection has stopped")
-			return
+			break
 		}
 		if err != nil {
 			panic(fmt.Errorf("(re-)CheckTx request for tx %s failed: %w", log.NewLazySprintf("%v", tx.Hash()), err))

@@ -932,6 +932,8 @@ func TestMempoolRecheckStopsWhenClientStopped(t *testing.T) {
 
 	require.NotPanics(t, mp.recheckTxs)
 	require.True(t, mp.recheck.done())
+	// The recheck finished through the usual flush-and-wait path.
+	mockClient.AssertCalled(t, "Flush", mock.Anything)
 }
 
 // Test that rechecking finishes correctly when a CheckTx response never arrives, when using an

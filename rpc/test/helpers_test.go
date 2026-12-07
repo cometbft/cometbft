@@ -2,7 +2,6 @@ package rpctest
 
 import (
 	"net"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,11 +10,13 @@ import (
 )
 
 func TestStartTendermintRetriesTakenPort(t *testing.T) {
-	config := GetConfig(true)
-	taken := strings.TrimPrefix(config.RPC.GRPCListenAddress, "tcp://")
-	ln, err := net.Listen("tcp", taken)
+	// Hold a port the OS picked and point the node's gRPC address at it.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer ln.Close()
+	taken := ln.Addr().String()
+	config := GetConfig(true)
+	config.RPC.GRPCListenAddress = "tcp://" + taken
 
 	node := StartTendermint(kvstore.NewInMemoryApplication(), SuppressStdout)
 	defer StopTendermint(node)

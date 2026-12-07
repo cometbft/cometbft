@@ -793,6 +793,14 @@ func (n *Node) OnStop() {
 			n.Logger.Error("Pprof HTTP server Shutdown", "err", err)
 		}
 	}
+	// Stop the ABCI connections after the reactors and RPC listeners, which
+	// call the app, and before the stores are closed.
+	if n.proxyApp != nil {
+		if err := n.proxyApp.Stop(); err != nil {
+			n.Logger.Error("Error stopping proxy app connections", "err", err)
+		}
+	}
+
 	if n.blockStore != nil {
 		n.Logger.Info("Closing blockstore")
 		if err := n.blockStore.Close(); err != nil {

@@ -75,6 +75,8 @@ func TestNodeStartStop(t *testing.T) {
 		fmt.Println(err)
 		t.Fatal("timed out waiting for shutdown")
 	}
+
+	assert.False(t, n.ProxyApp().IsRunning(), "proxy app should be stopped after node Stop")
 }
 
 func TestSplitAndTrimEmpty(t *testing.T) {

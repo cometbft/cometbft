@@ -907,6 +907,32 @@ func TestMempoolSyncRecheckTxReturnError(t *testing.T) {
 	mp.recheckTxs()
 }
 
+// Test that rechecking stops without panicking when the app connection has stopped, as it does
+// when the node shuts down.
+func TestMempoolRecheckStopsWhenClientStopped(t *testing.T) {
+	mockClient := new(abciclimocks.Client)
+	mockClient.On("Start").Return(nil)
+	mockClient.On("SetLogger", mock.Anything)
+	mockClient.On("SetResponseCallback", mock.Anything)
+	mockClient.On("Error").Return(nil)
+
+	mp, cleanup, err := newMempoolWithAppMock(mockClient)
+	require.NoError(t, err)
+	defer cleanup()
+
+	tx := types.Tx{0x01}
+	reqRes := newReqRes(tx, abci.CodeTypeOK, abci.CheckTxType_New)
+	mockClient.On("CheckTxAsync", mock.Anything, mock.Anything).Return(reqRes, nil).Once()
+	require.NoError(t, mp.CheckTx(tx, nil, TxInfo{}))
+	reqRes.InvokeCallback()
+	require.Equal(t, 1, mp.Size())
+
+	mockClient.On("CheckTxAsync", mock.Anything, mock.Anything).Return(nil, abciclient.ErrClientStopped).Once()
+
+	require.NotPanics(t, mp.recheckTxs)
+	require.True(t, mp.recheck.done())
+}
+
 // Test that rechecking finishes correctly when a CheckTx response never arrives, when using an
 // async ABCI client.
 func TestMempoolAsyncRecheckTxReturnError(t *testing.T) {

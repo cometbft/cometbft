@@ -3,11 +3,13 @@ package mempool
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	abcicli "github.com/cometbft/cometbft/abci/client"
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cometbft/cometbft/config"
 	"github.com/cometbft/cometbft/libs/clist"
@@ -666,6 +668,12 @@ func (mem *CListMempool) recheckTxs() {
 			Tx:   tx,
 			Type: abci.CheckTxType_Recheck,
 		})
+		if errors.Is(err, abcicli.ErrClientStopped) {
+			// The node is shutting down.
+			mem.recheck.setDone()
+			mem.logger.Info("stopped rechecking txs: the app connection has stopped")
+			return
+		}
 		if err != nil {
 			panic(fmt.Errorf("(re-)CheckTx request for tx %s failed: %w", log.NewLazySprintf("%v", tx.Hash()), err))
 		}

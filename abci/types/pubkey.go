@@ -24,8 +24,10 @@ func Ed25519ValidatorUpdate(pk []byte, power int64) ValidatorUpdate {
 }
 
 // UpdateValidator returns a ValidatorUpdate for the public key bytes pk of the
-// given key type. An empty key type means ed25519. It panics if the key type is
-// not supported by crypto/encoding or pk is not a valid key of that type.
+// given key type. An empty key type means ed25519. The ed25519 and secp256k1
+// paths do not validate pk. Any other key type is decoded through
+// crypto/encoding, and UpdateValidator panics if the type is unsupported or pk
+// is not a valid key of that type.
 func UpdateValidator(pk []byte, power int64, keyType string) ValidatorUpdate {
 	switch keyType {
 	case "", ed25519.KeyType:

@@ -14,7 +14,9 @@
   ([\#6139](https://github.com/cometbft/cometbft/pull/6139))
 - `[libs/autofile]` unregister the SIGHUP handler in `AutoFile.Close` so a later SIGHUP no longer panics the process with "send on closed channel"
   ([\#6067](https://github.com/cometbft/cometbft/pull/6067))
-- `[node]` stop the ABCI proxy app connections on node stop; `NewNode` started them but `Node.OnStop` never stopped them
+- `[node]` stop the ABCI proxy app connections on node stop; `NewNode` started them but `Node.OnStop` never stopped them.
+  A socket client call in flight at, or made after, the stop now returns `abcicli.ErrClientStopped`
+  instead of a nil response or a hang, and the clean stop does not kill the process
   ([\#6205](https://github.com/cometbft/cometbft/pull/6205))
 - `[p2p]` fix a node evicting a connected peer from its peer set, and then redialing it without
   pause, after two connections to that peer raced to be added; `PeerSet.Remove` now removes only

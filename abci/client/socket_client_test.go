@@ -175,6 +175,42 @@ func (slowApp) CheckTx(context.Context, *types.RequestCheckTx) (*types.ResponseC
 	return &types.ResponseCheckTx{}, nil
 }
 
+// TestStoppedClientReturnsError ensures that a call in flight when the client
+// stops, and a call made after it stops, return an error instead of a nil
+// response or a hang.
+func TestStoppedClientReturnsError(t *testing.T) {
+	ctx := t.Context()
+	_, c := setupClientServer(t, slowApp{})
+
+	inFlight := make(chan error, 1)
+	go func() {
+		_, err := c.CheckTx(ctx, &types.RequestCheckTx{})
+		inFlight <- err
+	}()
+	// let the request reach the server, which takes a second to answer
+	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, c.Stop())
+
+	select {
+	case err := <-inFlight:
+		require.ErrorIs(t, err, abcicli.ErrClientStopped)
+	case <-time.After(5 * time.Second):
+		t.Fatal("in-flight call did not return")
+	}
+
+	afterStop := make(chan error, 1)
+	go func() {
+		_, err := c.Echo(ctx, "hello")
+		afterStop <- err
+	}()
+	select {
+	case err := <-afterStop:
+		require.ErrorIs(t, err, abcicli.ErrClientStopped)
+	case <-time.After(5 * time.Second):
+		t.Fatal("call after stop did not return")
+	}
+}
+
 // TestCallbackInvokedWhenSetLate ensures that the callback is invoked when
 // set after the client completes the call into the app. Currently this
 // test relies on the callback being allowed to be invoked twice if set multiple

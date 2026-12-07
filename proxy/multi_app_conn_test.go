@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	abcicli "github.com/cometbft/cometbft/abci/client"
 	abcimocks "github.com/cometbft/cometbft/abci/client/mocks"
 	"github.com/cometbft/cometbft/proxy/mocks"
 )
@@ -39,6 +41,41 @@ func TestAppConns_Start_Stop(t *testing.T) {
 	require.NoError(t, err)
 
 	clientMock.AssertExpectations(t)
+}
+
+// A clean stop must not call cmtos.Kill, even though the stopped clients
+// report an error.
+func TestAppConns_StopDoesNotKill(t *testing.T) {
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGTERM)
+	t.Cleanup(func() { signal.Stop(sigCh) })
+
+	quitCh := make(chan struct{})
+	var recvQuitCh <-chan struct{} = quitCh
+	var closeQuit sync.Once
+
+	clientCreatorMock := &mocks.ClientCreator{}
+
+	clientMock := &abcimocks.Client{}
+	clientMock.On("SetLogger", mock.Anything).Return()
+	clientMock.On("Start").Return(nil)
+	clientMock.On("Stop").Run(func(mock.Arguments) {
+		closeQuit.Do(func() { close(quitCh) })
+	}).Return(nil)
+	clientMock.On("Quit").Return(recvQuitCh)
+	clientMock.On("Error").Return(abcicli.ErrClientStopped).Maybe()
+
+	clientCreatorMock.On("NewABCIClient").Return(clientMock, nil)
+
+	appConns := NewAppConns(clientCreatorMock, NopMetrics())
+	require.NoError(t, appConns.Start())
+	require.NoError(t, appConns.Stop())
+
+	select {
+	case <-sigCh:
+		t.Fatal("a clean stop sent SIGTERM")
+	case <-time.After(500 * time.Millisecond):
+	}
 }
 
 // Upon failure, we call cmtos.Kill

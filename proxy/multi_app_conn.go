@@ -128,6 +128,10 @@ func (app *multiAppConn) OnStop() {
 
 func (app *multiAppConn) killTMOnClientError() {
 	killFn := func(conn string, err error, logger cmtlog.Logger) {
+		// The clients also stop, with an error, when the app conns are stopped.
+		if !app.IsRunning() {
+			return
+		}
 		logger.Error(
 			fmt.Sprintf("%s connection terminated. Did the application crash? Please restart CometBFT", conn),
 			"err", err)

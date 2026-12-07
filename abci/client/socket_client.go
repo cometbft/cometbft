@@ -93,6 +93,14 @@ func (cli *socketClient) OnStart() error {
 
 // OnStop implements Service by closing connection and flushing all queues.
 func (cli *socketClient) OnStop() {
+	// Set the error before flushQueue releases the waiters, so that they see
+	// an error instead of a nil response.
+	cli.mtx.Lock()
+	if cli.err == nil {
+		cli.err = ErrClientStopped
+	}
+	cli.mtx.Unlock()
+
 	if cli.conn != nil {
 		cli.conn.Close()
 	}
@@ -101,7 +109,8 @@ func (cli *socketClient) OnStop() {
 	cli.flushTimer.Stop()
 }
 
-// Error returns an error if the client was stopped abruptly.
+// Error returns the error that stopped the client, or ErrClientStopped after
+// a clean stop.
 func (cli *socketClient) Error() error {
 	cli.mtx.Lock()
 	defer cli.mtx.Unlock()
@@ -438,6 +447,12 @@ func (cli *socketClient) FinalizeBlock(ctx context.Context, req *types.RequestFi
 }
 
 func (cli *socketClient) queueRequest(ctx context.Context, req *types.Request) (*ReqRes, error) {
+	// No worker drains the queue once the client has stopped, so a request
+	// queued then would wait forever.
+	if err := cli.Error(); err != nil {
+		return nil, err
+	}
+
 	reqres := NewReqRes(req)
 
 	// TODO: set cli.err if reqQueue times out

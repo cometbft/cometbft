@@ -17,7 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cometbft/cometbft/crypto"
+	"github.com/cometbft/cometbft/crypto/ed25519"
 	"github.com/cometbft/cometbft/crypto/merkle"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	"github.com/cometbft/cometbft/crypto/tmhash"
 	"github.com/cometbft/cometbft/libs/bits"
 	"github.com/cometbft/cometbft/libs/bytes"
@@ -975,4 +977,69 @@ func TestBlockIDEquals(t *testing.T) {
 	assert.False(t, blockID.Equals(blockIDEmpty))
 	assert.True(t, blockIDEmpty.Equals(blockIDEmpty)) //nolint:gocritic
 	assert.False(t, blockIDEmpty.Equals(blockIDDifferent))
+}
+
+func TestSignatureSizeOf(t *testing.T) {
+	testCases := []struct {
+		keyType string
+		want    int
+	}{
+		{ABCIPubKeyTypeEd25519, ed25519.SignatureSize},
+		{ABCIPubKeyTypeSecp256k1, 64},
+		{ABCIPubKeyTypeSecp256k1Eth, 65},
+		{ABCIPubKeyTypeBls12381, 96},
+		{ABCIPubKeyTypeMlDsa65, mldsa65.SignatureSize},
+		{"unknown", MaxSignatureSize},
+	}
+	for _, tc := range testCases {
+		assert.Equal(t, tc.want, signatureSizeOf(tc.keyType), tc.keyType)
+	}
+	assert.Equal(t, MaxSignatureSize, mldsa65.SignatureSize, "ML-DSA-65 has the largest signature")
+}
+
+// A commit sig with the largest signature of a key type fits the reservation
+// for that signature size.
+func TestMaxCommitSigBytesForSignatureSize(t *testing.T) {
+	timestamp := time.Date(math.MaxInt64, 0, 0, 0, 0, 0, math.MaxInt64, time.UTC)
+	for _, sigSize := range []int{ed25519.SignatureSize, 65, 96, mldsa65.SignatureSize} {
+		cs := CommitSig{
+			BlockIDFlag:      BlockIDFlagNil,
+			ValidatorAddress: crypto.AddressHash([]byte("validator_address")),
+			Timestamp:        timestamp,
+			Signature:        crypto.CRandBytes(sigSize),
+		}
+		assert.LessOrEqual(t, int64(cs.ToProto().Size()), MaxCommitSigBytesForSignatureSize(sigSize), "signature size %d", sigSize)
+	}
+	assert.Equal(t, MaxCommitSigBytes, MaxCommitSigBytesForSignatureSize(MaxSignatureSize))
+}
+
+func TestMaxCommitBytesForValidators(t *testing.T) {
+	mlPriv, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
+	edVal := NewValidator(ed25519.GenPrivKey().PubKey(), 10)
+	mlVal := NewValidator(mlPriv.PubKey(), 10)
+
+	assert.Equal(t, MaxCommitOverheadBytes, MaxCommitBytesForValidators(nil))
+	assert.Equal(t, MaxCommitOverheadBytes, MaxCommitBytesForValidators(NewValidatorSet(nil)))
+	assert.Equal(t, MaxCommitOverheadBytes+2*(ed25519.SignatureSize+46+3),
+		MaxCommitBytesForValidators(NewValidatorSet([]*Validator{edVal, NewValidator(ed25519.GenPrivKey().PubKey(), 10)})))
+	assert.Equal(t, MaxCommitOverheadBytes+(ed25519.SignatureSize+46+3)+(mldsa65.SignatureSize+46+3),
+		MaxCommitBytesForValidators(NewValidatorSet([]*Validator{edVal, mlVal})))
+	// A set of ML-DSA-65 validators needs the worst-case reservation.
+	assert.Equal(t, MaxCommitBytes(1), MaxCommitBytesForValidators(NewValidatorSet([]*Validator{mlVal})))
+}
+
+func TestMaxDataBytesForCommit(t *testing.T) {
+	assert.Equal(t, MaxDataBytes(1<<20, 100, 125), MaxDataBytesForCommit(1<<20, 100, MaxCommitBytes(125)))
+	assert.Equal(t, MaxDataBytesNoEvidence(1<<20, 125), MaxDataBytesNoEvidenceForCommit(1<<20, MaxCommitBytes(125)))
+
+	// The cosmoshub-4 genesis values from #6180: 125 validators and
+	// Block.MaxBytes 200000. The worst-case reservation does not fit, the
+	// ed25519 one does.
+	assert.Equal(t, int64(420481), MaxOverheadForBlock+MaxHeaderBytes+MaxCommitBytes(125))
+	assert.Panics(t, func() { MaxDataBytesNoEvidence(200000, 125) })
+	edCommit := MaxCommitOverheadBytes + 125*(ed25519.SignatureSize+46+3)
+	assert.Equal(t, 200000-MaxOverheadForBlock-MaxHeaderBytes-edCommit, MaxDataBytesNoEvidenceForCommit(200000, edCommit))
+	assert.Panics(t, func() { MaxDataBytesNoEvidenceForCommit(10000, edCommit) })
+	assert.Panics(t, func() { MaxDataBytesForCommit(200000, 200000, edCommit) })
 }

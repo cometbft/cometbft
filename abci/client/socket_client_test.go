@@ -180,15 +180,20 @@ func (slowApp) CheckTx(context.Context, *types.RequestCheckTx) (*types.ResponseC
 // response or a hang.
 func TestStoppedClientReturnsError(t *testing.T) {
 	ctx := t.Context()
-	_, c := setupClientServer(t, slowApp{})
+	app := heldCheckTxApp{received: make(chan struct{}), release: make(chan struct{})}
+	defer close(app.release)
+	_, c := setupClientServer(t, app)
 
 	inFlight := make(chan error, 1)
 	go func() {
 		_, err := c.CheckTx(ctx, &types.RequestCheckTx{})
 		inFlight <- err
 	}()
-	// let the request reach the server, which takes a second to answer
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-app.received:
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not receive CheckTx")
+	}
 	require.NoError(t, c.Stop())
 
 	select {
@@ -209,6 +214,20 @@ func TestStoppedClientReturnsError(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("call after stop did not return")
 	}
+}
+
+// heldCheckTxApp signals when CheckTx arrives and holds the response until
+// release is closed.
+type heldCheckTxApp struct {
+	types.BaseApplication
+	received chan struct{}
+	release  chan struct{}
+}
+
+func (a heldCheckTxApp) CheckTx(context.Context, *types.RequestCheckTx) (*types.ResponseCheckTx, error) {
+	close(a.received)
+	<-a.release
+	return &types.ResponseCheckTx{}, nil
 }
 
 // TestCallbackInvokedWhenSetLate ensures that the callback is invoked when

@@ -44,7 +44,7 @@ func UpdateValidator(pk []byte, power int64, keyType string) ValidatorUpdate {
 	default:
 		pke, err := cryptoenc.PubKeyFromTypeAndBytes(keyType, pk)
 		if err != nil {
-			panic(fmt.Sprintf("key type %s not supported: %v", keyType, err))
+			panic(fmt.Sprintf("validator update with key type %s: %v", keyType, err))
 		}
 		pkp, err := cryptoenc.PubKeyToProto(pke)
 		if err != nil {

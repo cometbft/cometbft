@@ -45,7 +45,8 @@ func TestHandleRequestsPanicBeforeLock(t *testing.T) {
 	}()
 
 	select {
-	case <-closeConn:
+	case err := <-closeConn:
+		require.ErrorContains(t, err, "recovered from panic")
 	case <-time.After(time.Second):
 		t.Fatal("closeConn not signaled")
 	}

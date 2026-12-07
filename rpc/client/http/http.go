@@ -19,6 +19,12 @@ import (
 	"github.com/cometbft/cometbft/types"
 )
 
+// RPC parameter names shared by several calls.
+const (
+	paramHash  = "hash"
+	paramProve = "prove"
+)
+
 /*
 HTTP is a Client implementation that communicates with a CometBFT node over
 JSON RPC and WebSockets.
@@ -239,7 +245,7 @@ func (c *baseRPCClient) ABCIQueryWithOptions(
 ) (*ctypes.ResultABCIQuery, error) {
 	result := new(ctypes.ResultABCIQuery)
 	_, err := c.caller.Call(ctx, "abci_query",
-		map[string]any{"path": path, "data": data, "height": opts.Height, "prove": opts.Prove},
+		map[string]any{"path": path, "data": data, "height": opts.Height, paramProve: opts.Prove},
 		result)
 	if err != nil {
 		return nil, err
@@ -422,7 +428,7 @@ func (c *baseRPCClient) Block(ctx context.Context, height *int64) (*ctypes.Resul
 func (c *baseRPCClient) BlockByHash(ctx context.Context, hash []byte) (*ctypes.ResultBlock, error) {
 	result := new(ctypes.ResultBlock)
 	params := map[string]any{
-		"hash": hash,
+		paramHash: hash,
 	}
 	_, err := c.caller.Call(ctx, "block_by_hash", params, result)
 	if err != nil {
@@ -463,7 +469,7 @@ func (c *baseRPCClient) Header(ctx context.Context, height *int64) (*ctypes.Resu
 func (c *baseRPCClient) HeaderByHash(ctx context.Context, hash bytes.HexBytes) (*ctypes.ResultHeader, error) {
 	result := new(ctypes.ResultHeader)
 	params := map[string]any{
-		"hash": hash,
+		paramHash: hash,
 	}
 	_, err := c.caller.Call(ctx, "header_by_hash", params, result)
 	if err != nil {
@@ -488,8 +494,8 @@ func (c *baseRPCClient) Commit(ctx context.Context, height *int64) (*ctypes.Resu
 func (c *baseRPCClient) Tx(ctx context.Context, hash []byte, prove bool) (*ctypes.ResultTx, error) {
 	result := new(ctypes.ResultTx)
 	params := map[string]any{
-		"hash":  hash,
-		"prove": prove,
+		paramHash:  hash,
+		paramProve: prove,
 	}
 	_, err := c.caller.Call(ctx, "tx", params, result)
 	if err != nil {
@@ -509,7 +515,7 @@ func (c *baseRPCClient) TxSearch(
 	result := new(ctypes.ResultTxSearch)
 	params := map[string]any{
 		"query":    query,
-		"prove":    prove,
+		paramProve: prove,
 		"order_by": orderBy,
 	}
 

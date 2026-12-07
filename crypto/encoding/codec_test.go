@@ -57,6 +57,10 @@ func TestPubKeyToFromProto(t *testing.T) {
 		reencoded, err := PubKeyToProto(pubkey)
 		require.NoError(t, err)
 		assert.Equal(t, proto, reencoded)
+
+		var nilKey *bls12381.PubKey
+		_, err = PubKeyToProto(nilKey)
+		assert.Error(t, err)
 	} else {
 		_, err = PubKeyToProto(bls12381.PubKey{})
 		assert.Error(t, err)

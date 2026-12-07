@@ -75,7 +75,8 @@ func TestMConnectionSendFlushStop(t *testing.T) {
 
 	timer := time.NewTimer(3 * time.Second)
 	select {
-	case <-errCh:
+	case err := <-errCh:
+		require.NoError(t, err)
 	case <-timer.C:
 		t.Error("timed out waiting for msgs to be read")
 	}

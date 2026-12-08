@@ -60,6 +60,9 @@
 
 ### FEATURES
 
+- `[rpc/client]` add an opt-in deadline-aware adaptive block-height polling helper
+  ([\#6210](https://github.com/cometbft/cometbft/issues/6210))
+
 ### STATE-BREAKING
 
 - `[evidence]` fix block hash calculation ([\#6138](https://github.com/cometbft/cometbft/pull/6138))

@@ -10,6 +10,8 @@
 
 - `[abci/server]` close the responses channel when a socket connection ends so its `handleResponses` goroutine exits instead of leaking
   ([\#6111](https://github.com/cometbft/cometbft/pull/6111))
+- `[abci/types]` support `ml_dsa_65` and `secp256k1eth` keys in `UpdateValidator` instead of panicking with "key type not supported"
+  ([\#6207](https://github.com/cometbft/cometbft/pull/6207))
 - `[cmd]` reject negative `--v` and `--n` counts in `cometbft testnet` with an error instead of panicking
   ([\#6139](https://github.com/cometbft/cometbft/pull/6139))
 - `[crypto/encoding]` encode bls12381 keys that a decoder returned, which are pointers, instead of rejecting them as unsupported

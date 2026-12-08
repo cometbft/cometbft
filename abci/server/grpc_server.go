@@ -71,7 +71,9 @@ func (s *GRPCServer) OnStart() error {
 
 // OnStop stops the gRPC server.
 func (s *GRPCServer) OnStop() {
-	s.server.Stop()
+	if s.server != nil {
+		s.server.Stop()
+	}
 }
 
 //-------------------------------------------------------

@@ -12,6 +12,7 @@
   ([\#6111](https://github.com/cometbft/cometbft/pull/6111))
 - `[cmd]` reject negative `--v` and `--n` counts in `cometbft testnet` with an error instead of panicking
   ([\#6139](https://github.com/cometbft/cometbft/pull/6139))
+- `[crypto/encoding]` encode bls12381 keys that a decoder returned, which are pointers, instead of rejecting them as unsupported
 - `[libs/autofile]` unregister the SIGHUP handler in `AutoFile.Close` so a later SIGHUP no longer panics the process with "send on closed channel"
   ([\#6067](https://github.com/cometbft/cometbft/pull/6067))
 - `[p2p]` fix a node evicting a connected peer from its peer set, and then redialing it without

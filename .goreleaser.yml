@@ -6,9 +6,9 @@ env:
 
 builds:
   - id: "cometbft"
-    main: ./cmd/cometbft/main.go
+    main: ./cmd/cometbft
     ldflags:
-      - -s -w -X github.com/cometbft/cometbft/version.TMCoreSemVer={{ .Version }}
+      - -s -w
     env:
       - CGO_ENABLED=0
     goos:

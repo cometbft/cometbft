@@ -6,7 +6,7 @@
 
 - `[go]` Bump minimum Go version to 1.26.10 ([\#6114](https://github.com/cometbft/cometbft/pull/6114))
 - `[go]` Bump `github.com/libp2p/go-libp2p` to v0.52.0, `golang.org/x/crypto` to v0.61.0, `golang.org/x/net` to v0.65.0,
-  `google.golang.org/grpc` to v1.85.1 and `github.com/pion/dtls/v3` to v3.1.16
+  `google.golang.org/grpc` to v1.85.1 and `github.com/pion/dtls/v3` to v3.1.16 ([\#6212](https://github.com/cometbft/cometbft/pull/6212))
 
 ### BUG FIXES
 

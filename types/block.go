@@ -285,11 +285,21 @@ func BlockFromProto(bp *cmtproto.Block) (*Block, error) {
 // types such as ml_dsa_65 (~3.4KB per validator) — and that is the expected
 // behavior: the misconfiguration must be fixed by raising Block.MaxBytes, not
 // papered over by producing blocks with no room for data.
+//
+// It reserves MaxSignatureSize for every commit signature. Use
+// MaxDataBytesForCommit when the validator set that signs the commit is known.
 func MaxDataBytes(maxBytes, evidenceBytes int64, valsCount int) int64 {
+	return MaxDataBytesForCommit(maxBytes, evidenceBytes, MaxCommitBytes(valsCount))
+}
+
+// MaxDataBytesForCommit is MaxDataBytes for a commit of at most
+// maxCommitBytes, such as MaxCommitBytesForValidators of the validator set
+// that signs it. It panics on a negative result, as MaxDataBytes does.
+func MaxDataBytesForCommit(maxBytes, evidenceBytes, maxCommitBytes int64) int64 {
 	maxDataBytes := maxBytes -
 		MaxOverheadForBlock -
 		MaxHeaderBytes -
-		MaxCommitBytes(valsCount) -
+		maxCommitBytes -
 		evidenceBytes
 
 	if maxDataBytes < 0 {
@@ -308,11 +318,22 @@ func MaxDataBytes(maxBytes, evidenceBytes int64, valsCount int) int64 {
 //
 // XXX: Panics on negative result. Halts misconfigured chains; expected
 // behavior — see MaxDataBytes.
+//
+// It reserves MaxSignatureSize for every commit signature. Use
+// MaxDataBytesNoEvidenceForCommit when the validator set that signs the commit
+// is known.
 func MaxDataBytesNoEvidence(maxBytes int64, valsCount int) int64 {
+	return MaxDataBytesNoEvidenceForCommit(maxBytes, MaxCommitBytes(valsCount))
+}
+
+// MaxDataBytesNoEvidenceForCommit is MaxDataBytesNoEvidence for a commit of at
+// most maxCommitBytes. It panics on a negative result, as
+// MaxDataBytesNoEvidence does.
+func MaxDataBytesNoEvidenceForCommit(maxBytes, maxCommitBytes int64) int64 {
 	maxDataBytes := maxBytes -
 		MaxOverheadForBlock -
 		MaxHeaderBytes -
-		MaxCommitBytes(valsCount)
+		maxCommitBytes
 
 	if maxDataBytes < 0 {
 		panic(fmt.Sprintf(
@@ -604,7 +625,13 @@ const maxCommitSigProtoEncOverhead = 4 + 2 + 1 + 1 + 3
 // MaxCommitSigBytes is the max commit sig size: MaxSignatureSize bytes for the
 // signature, 20 bytes for the address, 1 byte for the flag, 14 bytes for the
 // timestamp, plus proto framing overhead.
-var MaxCommitSigBytes = int64(MaxSignatureSize + 20 + 1 + 14 + maxCommitSigProtoEncOverhead)
+var MaxCommitSigBytes = MaxCommitSigBytesForSignatureSize(MaxSignatureSize)
+
+// MaxCommitSigBytesForSignatureSize is the max size of a commit sig whose
+// signature is at most maxSignatureSize bytes.
+func MaxCommitSigBytesForSignatureSize(maxSignatureSize int) int64 {
+	return int64(maxSignatureSize + 20 + 1 + 14 + maxCommitSigProtoEncOverhead)
+}
 
 // CommitSig is a part of the Vote included in a Commit.
 type CommitSig struct {
@@ -614,11 +641,29 @@ type CommitSig struct {
 	Signature        []byte      `json:"signature"`
 }
 
+// 1 byte field tag + 1 byte LEN + 1 byte ???
+const protoRepeatedFieldLenOverhead int64 = 3
+
+// MaxCommitBytes is the max size of a commit of valCount signatures of any
+// supported key type (MaxSignatureSize each).
 func MaxCommitBytes(valCount int) int64 {
-	// 1 byte field tag + 1 byte LEN + 1 byte ???
-	const protoRepeatedFieldLenOverhead int64 = 3
 	// From the repeated commit sig field
 	return MaxCommitOverheadBytes + ((MaxCommitSigBytes + protoRepeatedFieldLenOverhead) * int64(valCount))
+}
+
+// MaxCommitBytesForValidators is the max size of a commit signed by vals: one
+// commit sig per validator, each with a signature of at most the size of that
+// validator's key type, or MaxSignatureSize for an unknown key type. A nil set
+// counts as empty.
+func MaxCommitBytesForValidators(vals *ValidatorSet) int64 {
+	size := MaxCommitOverheadBytes
+	if vals == nil {
+		return size
+	}
+	for _, val := range vals.Validators {
+		size += MaxCommitSigBytesForSignatureSize(signatureSizeOf(val.PubKey.Type())) + protoRepeatedFieldLenOverhead
+	}
+	return size
 }
 
 // NewCommitSigAbsent returns new CommitSig with BlockIDFlagAbsent. Other

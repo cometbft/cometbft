@@ -138,7 +138,8 @@ func (blockExec *BlockExecutor) CreateProposalBlock(
 	evidence, evSize := blockExec.evpool.PendingEvidence(state.ConsensusParams.Evidence.MaxBytes)
 
 	// Fetch a limited amount of valid txs
-	maxDataBytes := types.MaxDataBytes(maxBytes, evSize, state.Validators.Size())
+	// The block carries the commit of the last height, signed by LastValidators.
+	maxDataBytes := types.MaxDataBytesForCommit(maxBytes, evSize, types.MaxCommitBytesForValidators(state.LastValidators))
 	maxReapBytes := maxDataBytes
 	if emptyMaxBytes {
 		maxReapBytes = -1

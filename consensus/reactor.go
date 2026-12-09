@@ -35,6 +35,15 @@ const (
 	votesToContributeToBecomeGoodPeer  = 10000
 )
 
+// Field names reported by message validation errors.
+const (
+	fieldHeight          = "Height"
+	fieldRound           = "Round"
+	fieldLastCommitRound = "LastCommitRound"
+	fieldPart            = "Part"
+	fieldType            = "Type"
+)
+
 //-----------------------------------------------------------------------------
 
 // Reactor defines a reactor for the consensus service.
@@ -1684,10 +1693,10 @@ type NewRoundStepMessage struct {
 // ValidateBasic performs basic validation.
 func (m *NewRoundStepMessage) ValidateBasic() error {
 	if m.Height < 0 {
-		return cmterrors.ErrNegativeField{Field: "Height"}
+		return cmterrors.ErrNegativeField{Field: fieldHeight}
 	}
 	if m.Round < 0 {
-		return cmterrors.ErrNegativeField{Field: "Round"}
+		return cmterrors.ErrNegativeField{Field: fieldRound}
 	}
 	if !m.Step.IsValid() {
 		return cmterrors.ErrInvalidField{Field: "Step"}
@@ -1699,7 +1708,7 @@ func (m *NewRoundStepMessage) ValidateBasic() error {
 	// since it can be specified in genesis. The reactor will have to validate this via
 	// ValidateHeight().
 	if m.LastCommitRound < -1 {
-		return cmterrors.ErrInvalidField{Field: "LastCommitRound", Reason: "cannot be < -1"}
+		return cmterrors.ErrInvalidField{Field: fieldLastCommitRound, Reason: "cannot be < -1"}
 	}
 
 	return nil
@@ -1709,21 +1718,21 @@ func (m *NewRoundStepMessage) ValidateBasic() error {
 func (m *NewRoundStepMessage) ValidateHeight(initialHeight int64) error {
 	if m.Height < initialHeight {
 		return cmterrors.ErrInvalidField{
-			Field:  "Height",
+			Field:  fieldHeight,
 			Reason: fmt.Sprintf("%v should be lower than initial height %v", m.Height, initialHeight),
 		}
 	}
 
 	if m.Height == initialHeight && m.LastCommitRound != -1 {
 		return cmterrors.ErrInvalidField{
-			Field:  "LastCommitRound",
+			Field:  fieldLastCommitRound,
 			Reason: fmt.Sprintf("%v must be -1 for initial height %v", m.LastCommitRound, initialHeight),
 		}
 	}
 
 	if m.Height > initialHeight && m.LastCommitRound < 0 {
 		return cmterrors.ErrInvalidField{
-			Field:  "LastCommitRound",
+			Field:  fieldLastCommitRound,
 			Reason: fmt.Sprintf("can only be negative for initial height %v", initialHeight),
 		}
 	}
@@ -1752,10 +1761,10 @@ type NewValidBlockMessage struct {
 // ValidateBasic performs basic validation.
 func (m *NewValidBlockMessage) ValidateBasic() error {
 	if m.Height < 0 {
-		return cmterrors.ErrNegativeField{Field: "Height"}
+		return cmterrors.ErrNegativeField{Field: fieldHeight}
 	}
 	if m.Round < 0 {
-		return cmterrors.ErrNegativeField{Field: "Round"}
+		return cmterrors.ErrNegativeField{Field: fieldRound}
 	}
 	if err := m.BlockPartSetHeader.ValidateBasic(); err != nil {
 		return cmterrors.ErrWrongField{Field: "BlockPartSetHeader", Err: err}
@@ -1818,7 +1827,7 @@ type ProposalPOLMessage struct {
 // ValidateBasic performs basic validation.
 func (m *ProposalPOLMessage) ValidateBasic() error {
 	if m.Height < 0 {
-		return cmterrors.ErrNegativeField{Field: "Height"}
+		return cmterrors.ErrNegativeField{Field: fieldHeight}
 	}
 	if m.ProposalPOLRound < 0 {
 		return cmterrors.ErrNegativeField{Field: "ProposalPOLRound"}
@@ -1852,13 +1861,13 @@ type BlockPartMessage struct {
 // ValidateBasic performs basic validation.
 func (m *BlockPartMessage) ValidateBasic() error {
 	if m.Height < 0 {
-		return cmterrors.ErrNegativeField{Field: "Height"}
+		return cmterrors.ErrNegativeField{Field: fieldHeight}
 	}
 	if m.Round < 0 {
-		return cmterrors.ErrNegativeField{Field: "Round"}
+		return cmterrors.ErrNegativeField{Field: fieldRound}
 	}
 	if err := m.Part.ValidateBasic(); err != nil {
-		return cmterrors.ErrWrongField{Field: "Part", Err: err}
+		return cmterrors.ErrWrongField{Field: fieldPart, Err: err}
 	}
 	return nil
 }
@@ -1898,13 +1907,13 @@ type HasVoteMessage struct {
 // ValidateBasic performs basic validation.
 func (m *HasVoteMessage) ValidateBasic() error {
 	if m.Height < 0 {
-		return cmterrors.ErrNegativeField{Field: "Height"}
+		return cmterrors.ErrNegativeField{Field: fieldHeight}
 	}
 	if m.Round < 0 {
-		return cmterrors.ErrNegativeField{Field: "Round"}
+		return cmterrors.ErrNegativeField{Field: fieldRound}
 	}
 	if !types.IsVoteTypeValid(m.Type) {
-		return cmterrors.ErrInvalidField{Field: "Type"}
+		return cmterrors.ErrInvalidField{Field: fieldType}
 	}
 	if m.Index < 0 {
 		return cmterrors.ErrNegativeField{Field: "Index"}
@@ -1930,13 +1939,13 @@ type VoteSetMaj23Message struct {
 // ValidateBasic performs basic validation.
 func (m *VoteSetMaj23Message) ValidateBasic() error {
 	if m.Height < 0 {
-		return cmterrors.ErrNegativeField{Field: "Height"}
+		return cmterrors.ErrNegativeField{Field: fieldHeight}
 	}
 	if m.Round < 0 {
-		return cmterrors.ErrNegativeField{Field: "Round"}
+		return cmterrors.ErrNegativeField{Field: fieldRound}
 	}
 	if !types.IsVoteTypeValid(m.Type) {
-		return cmterrors.ErrInvalidField{Field: "Type"}
+		return cmterrors.ErrInvalidField{Field: fieldType}
 	}
 	if err := m.BlockID.ValidateBasic(); err != nil {
 		return cmterrors.ErrWrongField{Field: "BlockID", Err: err}
@@ -1963,10 +1972,10 @@ type VoteSetBitsMessage struct {
 // ValidateBasic performs basic validation.
 func (m *VoteSetBitsMessage) ValidateBasic() error {
 	if m.Height < 0 {
-		return cmterrors.ErrNegativeField{Field: "Height"}
+		return cmterrors.ErrNegativeField{Field: fieldHeight}
 	}
 	if !types.IsVoteTypeValid(m.Type) {
-		return cmterrors.ErrInvalidField{Field: "Type"}
+		return cmterrors.ErrInvalidField{Field: fieldType}
 	}
 	if err := m.BlockID.ValidateBasic(); err != nil {
 		return cmterrors.ErrWrongField{Field: "BlockID", Err: err}
@@ -1998,10 +2007,10 @@ type HasProposalBlockPartMessage struct {
 // ValidateBasic performs basic validation.
 func (m *HasProposalBlockPartMessage) ValidateBasic() error {
 	if m.Height < 1 {
-		return cmterrors.ErrInvalidField{Field: "Height", Reason: "( < 1 )"}
+		return cmterrors.ErrInvalidField{Field: fieldHeight, Reason: "( < 1 )"}
 	}
 	if m.Round < 0 {
-		return cmterrors.ErrNegativeField{Field: "Round"}
+		return cmterrors.ErrNegativeField{Field: fieldRound}
 	}
 	if m.Index < 0 {
 		return cmterrors.ErrNegativeField{Field: "Index"}

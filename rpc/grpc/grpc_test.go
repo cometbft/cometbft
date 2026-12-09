@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cometbft/cometbft/abci/example/kvstore"
+	cmtrand "github.com/cometbft/cometbft/libs/rand"
 	core_grpc "github.com/cometbft/cometbft/rpc/grpc"
 	rpctest "github.com/cometbft/cometbft/rpc/test"
 )
@@ -27,7 +28,7 @@ func TestMain(m *testing.M) {
 func TestBroadcastTx(t *testing.T) {
 	res, err := rpctest.GetGRPCClient().BroadcastTx(
 		context.Background(),
-		&core_grpc.RequestBroadcastTx{Tx: kvstore.NewTx("hello", "world")},
+		&core_grpc.RequestBroadcastTx{Tx: kvstore.NewTx("hello", cmtrand.Str(8))},
 	)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, res.CheckTx.Code)

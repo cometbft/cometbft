@@ -62,6 +62,8 @@
 
 ### FEATURES
 
+- `[crypto]` Add SLH-DSA-SHA2-128s key generation, signing, and verification for application accounts.
+
 ### STATE-BREAKING
 
 - `[evidence]` fix block hash calculation ([\#6138](https://github.com/cometbft/cometbft/pull/6138))

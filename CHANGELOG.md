@@ -47,6 +47,9 @@
 - `[p2p]` fix `TestSwitchStopPeerForError` panicking on repeated runs
   with a duplicate Prometheus collector registration
   ([\#6132](https://github.com/cometbft/cometbft/pull/6132))
+- `[abci/client]` fix the gRPC client panicking with "send on closed channel" when it is
+  stopped while async `CheckTx` calls are still completing; those calls now return an error
+  ([\#6128](https://github.com/cometbft/cometbft/pull/6128))
 - `[state]` accept a block time that matches either the new median or the
   pre-fix median when validating, while proposers keep using the new median. This
   lets patched nodes replay the block an upgrade stopped at, sync blocks built

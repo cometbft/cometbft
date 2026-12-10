@@ -62,7 +62,7 @@ func MsgToProto(msg Message) (proto.Message, error) {
 	case *BlockPartMessage:
 		parts, err := msg.Part.ToProto()
 		if err != nil {
-			return nil, cmterrors.ErrMsgToProto{MessageName: "Part", Err: err}
+			return nil, cmterrors.ErrMsgToProto{MessageName: fieldPart, Err: err}
 		}
 		pb = &cmtcons.BlockPart{
 			Height: msg.Height,
@@ -174,7 +174,7 @@ func MsgFromProto(p proto.Message) (Message, error) {
 	case *cmtcons.BlockPart:
 		parts, err := types.PartFromProto(&msg.Part)
 		if err != nil {
-			return nil, cmterrors.ErrMsgToProto{MessageName: "Part", Err: err}
+			return nil, cmterrors.ErrMsgToProto{MessageName: fieldPart, Err: err}
 		}
 		pb = &BlockPartMessage{
 			Height: msg.Height,

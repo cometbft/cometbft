@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"io"
 	"log"
 	"net/http"
@@ -30,7 +31,7 @@ func TestHTTPClientMakeHTTPDialer(t *testing.T) {
 		dialFn, err := makeHTTPDialer(testURL)
 		require.Nil(t, err)
 
-		addr, err := dialFn(u.Scheme, u.GetHostWithPath())
+		addr, err := dialFn(context.Background(), u.Scheme, u.GetHostWithPath())
 		require.NoError(t, err)
 		require.NotNil(t, addr)
 	}

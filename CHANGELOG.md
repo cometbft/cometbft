@@ -5,19 +5,26 @@
 ### DEPENDENCIES
 
 - `[go]` Bump minimum Go version to 1.26.10 ([\#6114](https://github.com/cometbft/cometbft/pull/6114))
+- `[go]` Bump `github.com/libp2p/go-libp2p` to v0.52.0, `golang.org/x/crypto` to v0.61.0, `golang.org/x/net` to v0.65.0,
+  `google.golang.org/grpc` to v1.85.1 and `github.com/pion/dtls/v3` to v3.1.16 ([\#6212](https://github.com/cometbft/cometbft/pull/6212))
 
 ### BUG FIXES
 
 - `[abci/server]` close the responses channel when a socket connection ends so its `handleResponses` goroutine exits instead of leaking
   ([\#6111](https://github.com/cometbft/cometbft/pull/6111))
+- `[abci/types]` support `ml_dsa_65` and `secp256k1eth` keys in `UpdateValidator` instead of panicking with "key type not supported"
+  ([\#6207](https://github.com/cometbft/cometbft/pull/6207))
 - `[cmd]` reject negative `--v` and `--n` counts in `cometbft testnet` with an error instead of panicking
   ([\#6139](https://github.com/cometbft/cometbft/pull/6139))
+- `[crypto/encoding]` encode bls12381 keys that a decoder returned, which are pointers, instead of rejecting them as unsupported
 - `[libs/autofile]` unregister the SIGHUP handler in `AutoFile.Close` so a later SIGHUP no longer panics the process with "send on closed channel"
   ([\#6067](https://github.com/cometbft/cometbft/pull/6067))
 - `[p2p]` fix a node evicting a connected peer from its peer set, and then redialing it without
   pause, after two connections to that peer raced to be added; `PeerSet.Remove` now removes only
   the peer it is given
   ([\#6101](https://github.com/cometbft/cometbft/issues/6101))
+- `[p2p]` make `MultiplexTransport.Close` idempotent so a second call no longer panics with "close of closed channel"
+  ([\#6203](https://github.com/cometbft/cometbft/pull/6203))
 - `[rpc]` reject out-of-range `/genesis_chunked` indices that wrap to a negative int instead of panicking
   ([\#6070](https://github.com/cometbft/cometbft/pull/6070))
 - `[rpc/jsonrpc/client]` pair the responses of a batch request with their requests by
@@ -38,9 +45,19 @@
   instead of silently dropping the condition and widening the results to
   rows the query explicitly excludes
   ([\#PENDING](https://github.com/cometbft/cometbft/pull/PENDING))
+- `[types/time]` require cumulative power strictly greater than half of the
+  included power in `WeightedMedian`, so a validator with less than 1/3 of the
+  power cannot set the median time of a minimum-quorum commit and halt the chain
+  ([GHSA-xhmq-g59g-c4cv](https://github.com/cometbft/cometbft/security/advisories/GHSA-xhmq-g59g-c4cv)) (state-breaking)
 - `[p2p]` fix `TestSwitchStopPeerForError` panicking on repeated runs
   with a duplicate Prometheus collector registration
   ([\#6132](https://github.com/cometbft/cometbft/pull/6132))
+- `[state]` accept a block time that matches either the new median or the
+  pre-fix median when validating, while proposers keep using the new median. This
+  lets patched nodes replay the block an upgrade stopped at, sync blocks built
+  before the upgrade, and follow unpatched proposers during a rolling upgrade
+  ([GHSA-xhmq-g59g-c4cv](https://github.com/cometbft/cometbft/security/advisories/GHSA-xhmq-g59g-c4cv))
+- `[version]` read `TMCoreSemVer` from the Go build info instead of a constant that is not bumped at release, and remove the release workflow checks that compared tags against it
 
 ### IMPROVEMENTS
 

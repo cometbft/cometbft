@@ -29,6 +29,9 @@
   ([\#6070](https://github.com/cometbft/cometbft/pull/6070))
 - `[lp2p]` size the system-wide connection limit in custom limits mode from `max_peers` instead of `max_peer_streams`
   ([\#6074](https://github.com/cometbft/cometbft/pull/6074))
+- `[node]` fix `BootstrapState` panicking on a nil blockstore when the blockstore database cannot be opened;
+  the error is now returned, and a blockstore that did open is still closed when the state database fails
+  ([\#6075](https://github.com/cometbft/cometbft/pull/6075))
 - `[lp2p]` fix flaky MsgBytesFilter test by avoiding broadcast race
   ([\#6053](https://github.com/cometbft/cometbft/pull/6053))
 - `[rpc]` release WebSocket response contexts after each subscription event,

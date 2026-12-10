@@ -419,6 +419,13 @@ func TestBitArrayValidateBasic(t *testing.T) {
 	}
 }
 
+func TestBitArrayIsFullEmpty(t *testing.T) {
+	require.True(t, (*BitArray)(nil).IsFull())
+	require.True(t, (&BitArray{}).IsFull())
+	require.True(t, NewBitArray(0).IsFull())
+	require.False(t, NewBitArray(1).IsFull())
+}
+
 // Tests that UnmarshalJSON doesn't crash when no bits are passed into the JSON.
 // See issue https://github.com/cometbft/cometbft/issues/2658
 func TestUnmarshalJSONDoesntCrashOnZeroBits(t *testing.T) {

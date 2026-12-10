@@ -40,6 +40,9 @@
   instead of silently dropping the condition and widening the results to
   rows the query explicitly excludes
   ([\#PENDING](https://github.com/cometbft/cometbft/pull/PENDING))
+- `[store]` block metas retained for the evidence window stay reachable through `LoadBlockMetaByHash` after `PruneBlocks`,
+  which used to delete their hash index entries
+  ([\#6109](https://github.com/cometbft/cometbft/pull/6109))
 - `[types/time]` require cumulative power strictly greater than half of the
   included power in `WeightedMedian`, so a validator with less than 1/3 of the
   power cannot set the median time of a minimum-quorum commit and halt the chain

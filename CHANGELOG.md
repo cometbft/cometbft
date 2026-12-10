@@ -53,6 +53,8 @@
   before the upgrade, and follow unpatched proposers during a rolling upgrade
   ([GHSA-xhmq-g59g-c4cv](https://github.com/cometbft/cometbft/security/advisories/GHSA-xhmq-g59g-c4cv))
 - `[version]` read `TMCoreSemVer` from the Go build info instead of a constant that is not bumped at release, and remove the release workflow checks that compared tags against it
+- `[types]` leave a missing `Block`, `Evidence`, `Validator` or `Version` at its zero value in `ConsensusParamsFromProto` instead of panicking on a nil sub-message
+  ([\#6129](https://github.com/cometbft/cometbft/pull/6129))
 
 ### IMPROVEMENTS
 

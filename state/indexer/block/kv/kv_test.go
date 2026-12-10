@@ -459,3 +459,51 @@ func TestBigInt(t *testing.T) {
 		})
 	}
 }
+
+func TestBlockSearchRedundantRangeConditions(t *testing.T) {
+	store := db.NewPrefixDB(db.NewMemDB(), []byte("block_events"))
+	indexer := blockidxkv.New(store)
+
+	require.NoError(t, indexer.Index(types.EventDataNewBlockEvents{
+		Height: 5,
+		Events: []abci.Event{
+			{
+				Type:       "account",
+				Attributes: []abci.EventAttribute{{Key: "number", Value: "5", Index: true}},
+			},
+		},
+	}))
+
+	// Conditions are ANDed, so a later, looser bound on the same key must not
+	// replace an earlier, tighter one.
+	testCases := []struct {
+		q     string
+		found bool
+	}{
+		{q: "account.number > 6 AND account.number > 1", found: false},
+		{q: "account.number > 1 AND account.number > 6", found: false},
+		{q: "account.number >= 5 AND account.number > 5", found: false},
+		{q: "account.number < 3 AND account.number < 10", found: false},
+		{q: "account.number <= 5 AND account.number < 5", found: false},
+		{q: "account.number > 1 AND account.number > 4", found: true},
+		{q: "account.number >= 5 AND account.number >= 1", found: true},
+		{q: "account.number <= 5 AND account.number < 10", found: true},
+		{q: "block.height > 6 AND block.height > 1", found: false},
+		{q: "block.height < 3 AND block.height < 10", found: false},
+		{q: "block.height > 1 AND block.height > 4", found: true},
+		{q: "block.height <= 5 AND block.height < 10 AND account.number >= 5", found: true},
+	}
+
+	ctx := context.Background()
+	for _, tc := range testCases {
+		t.Run(tc.q, func(t *testing.T) {
+			results, err := indexer.Search(ctx, query.MustCompile(tc.q))
+			require.NoError(t, err)
+			if tc.found {
+				require.Equal(t, []int64{5}, results)
+			} else {
+				require.Empty(t, results)
+			}
+		})
+	}
+}

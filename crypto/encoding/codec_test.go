@@ -52,6 +52,15 @@ func TestPubKeyToFromProto(t *testing.T) {
 		assert.Equal(t, pk.Bytes(), pubkey.Bytes())
 		assert.Equal(t, pk.Address(), pubkey.Address())
 		assert.Equal(t, pk.VerifySignature([]byte("msg"), []byte("sig")), pubkey.VerifySignature([]byte("msg"), []byte("sig")))
+
+		// a decoded key encodes again to the same proto
+		reencoded, err := PubKeyToProto(pubkey)
+		require.NoError(t, err)
+		assert.Equal(t, proto, reencoded)
+
+		var nilKey *bls12381.PubKey
+		_, err = PubKeyToProto(nilKey)
+		assert.Error(t, err)
 	} else {
 		_, err = PubKeyToProto(bls12381.PubKey{})
 		assert.Error(t, err)
@@ -111,6 +120,10 @@ func TestPubKeyFromTypeAndBytes(t *testing.T) {
 		assert.Equal(t, pk.Bytes(), pubkey.Bytes())
 		assert.Equal(t, pk.Address(), pubkey.Address())
 		assert.Equal(t, pk.VerifySignature([]byte("msg"), []byte("sig")), pubkey.VerifySignature([]byte("msg"), []byte("sig")))
+
+		// a decoded key encodes to proto
+		_, err = PubKeyToProto(pubkey)
+		require.NoError(t, err)
 
 		// bls12381 invalid size
 		_, err = PubKeyFromTypeAndBytes(pk.Type(), pk.Bytes()[:10])

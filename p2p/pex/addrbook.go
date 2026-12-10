@@ -608,6 +608,8 @@ func (a *addrBook) removeFromBucket(ka *knownAddress, bucketType byte, bucketIdx
 		} else {
 			a.nOld--
 		}
+		// the address is in no bucket now, so it can be added to a new one again
+		ka.BucketType = bucketTypeNew
 		delete(a.addrLookup, ka.ID())
 	}
 }
@@ -623,6 +625,8 @@ func (a *addrBook) removeFromAllBuckets(ka *knownAddress) {
 	} else {
 		a.nOld--
 	}
+	// the address is in no bucket now; a later reinstate adds it back as new
+	ka.BucketType = bucketTypeNew
 	delete(a.addrLookup, ka.ID())
 }
 

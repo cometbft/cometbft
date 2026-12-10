@@ -509,6 +509,12 @@ func (bA *BitArray) ValidateBasic() error {
 		return nil
 	}
 
+	// numElements rounds toward zero, so a small negative size would
+	// otherwise "match" an empty Elems slice.
+	if bA.Bits < 0 {
+		return fmt.Errorf("negative number of bits: %d", bA.Bits)
+	}
+
 	expectedElems := numElements(bA.Size())
 	if expectedElems != len(bA.Elems) {
 		return fmt.Errorf("mismatch between specified number of bits %d, and number of elements %d, expected %d elements", bA.Size(), len(bA.Elems), expectedElems)

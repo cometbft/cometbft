@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -98,4 +99,24 @@ func Test_parsedURL(t *testing.T) {
 			require.Equal(t, tt.expectedHostWithPath, parsed.GetHostWithPath())
 		})
 	}
+}
+
+func TestClient_StringConcurrentRequestIDs(t *testing.T) {
+	c := &Client{}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 1000; i++ {
+			c.nextRequestID()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 1000; i++ {
+			_ = c.String()
+		}
+	}()
+	wg.Wait()
+	require.Equal(t, 1000, c.nextReqID)
 }

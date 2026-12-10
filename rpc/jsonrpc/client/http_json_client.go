@@ -252,7 +252,10 @@ func getHTTPRespErrPrefix(resp *http.Response) string {
 }
 
 func (c *Client) String() string {
-	return fmt.Sprintf("&Client{user=%v, addr=%v, client=%v, nextReqID=%v}", c.username, c.address, c.client, c.nextReqID)
+	c.mtx.Lock()
+	nextReqID := c.nextReqID
+	c.mtx.Unlock()
+	return fmt.Sprintf("&Client{user=%v, addr=%v, client=%v, nextReqID=%v}", c.username, c.address, c.client, nextReqID)
 }
 
 // NewRequestBatch starts a batch of requests for this client.

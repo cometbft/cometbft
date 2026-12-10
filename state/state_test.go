@@ -1205,15 +1205,45 @@ func TestMedianTime(t *testing.T) {
 
 		medianTime, err := sm.MedianTime(commit, vals)
 		require.NoError(t, err)
-		require.Equal(t, medianTime, now)
+		require.Equal(t, medianTime, now.Add(1*time.Minute))
 	})
 
 	t.Run("nil precommits excluded from median time", func(t *testing.T) {
 		now := time.Now()
-		// val3 sends a Nil precommit with a far-future timestamp. Nil votes do
+		// val3 sends a Nil precommit with a far-past timestamp. Nil votes do
 		// not justify the block (VerifyCommit ignores them), so they must not
-		// influence the median time. Excluding it, the median is now; if it were
-		// counted the median would skew to now+1min.
+		// influence the median time. Excluding it, the median is now+1min; if it
+		// were counted the median would skew to now.
+		commit := &types.Commit{
+			Height: 1,
+			Signatures: []types.CommitSig{
+				{
+					BlockIDFlag:      types.BlockIDFlagCommit,
+					ValidatorAddress: val1.Address,
+					Timestamp:        now,
+				},
+				{
+					BlockIDFlag:      types.BlockIDFlagCommit,
+					ValidatorAddress: val2.Address,
+					Timestamp:        now.Add(1 * time.Minute),
+				},
+				{
+					BlockIDFlag:      types.BlockIDFlagNil,
+					ValidatorAddress: val3.Address,
+					Timestamp:        now.Add(-100 * time.Minute),
+				},
+			},
+		}
+
+		medianTime, err := sm.MedianTime(commit, vals)
+		require.NoError(t, err)
+		require.Equal(t, now.Add(1*time.Minute), medianTime)
+	})
+
+	t.Run("nil precommits excluded from the pre-fix median time", func(t *testing.T) {
+		now := time.Now()
+		// The pre-fix rule on this line already ignored Nil votes; only its crossing was
+		// inclusive. Counting val3's Nil vote would move the median to now+1min.
 		commit := &types.Commit{
 			Height: 1,
 			Signatures: []types.CommitSig{
@@ -1235,8 +1265,8 @@ func TestMedianTime(t *testing.T) {
 			},
 		}
 
-		medianTime, err := sm.MedianTime(commit, vals)
+		legacyTime, err := sm.MedianTimeLegacy(commit, vals)
 		require.NoError(t, err)
-		require.Equal(t, now, medianTime)
+		require.Equal(t, now, legacyTime)
 	})
 }

@@ -53,6 +53,8 @@
   before the upgrade, and follow unpatched proposers during a rolling upgrade
   ([GHSA-xhmq-g59g-c4cv](https://github.com/cometbft/cometbft/security/advisories/GHSA-xhmq-g59g-c4cv))
 - `[version]` read `TMCoreSemVer` from the Go build info instead of a constant that is not bumped at release, and remove the release workflow checks that compared tags against it
+- `[libs/cli]` restore the whole environment after `RunWithArgs`, so variables that were unset stay unset and ones set by the command don't leak into later runs
+  ([\#6131](https://github.com/cometbft/cometbft/pull/6131))
 
 ### IMPROVEMENTS
 

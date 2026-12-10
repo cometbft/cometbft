@@ -19,6 +19,10 @@
 - `[crypto/encoding]` encode bls12381 keys that a decoder returned, which are pointers, instead of rejecting them as unsupported
 - `[libs/autofile]` unregister the SIGHUP handler in `AutoFile.Close` so a later SIGHUP no longer panics the process with "send on closed channel"
   ([\#6067](https://github.com/cometbft/cometbft/pull/6067))
+- `[light/rpc]` check that `Tx`, `HeaderByHash`, `BlockByHash` and `Block` responses
+  match the requested hash or height, and that the returned tx is the one covered by the proof,
+  so a primary can no longer pass off a different tx, header or block as the one asked for
+  ([\#6154](https://github.com/cometbft/cometbft/pull/6154))
 - `[p2p]` fix a node evicting a connected peer from its peer set, and then redialing it without
   pause, after two connections to that peer raced to be added; `PeerSet.Remove` now removes only
   the peer it is given

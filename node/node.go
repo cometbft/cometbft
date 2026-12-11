@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -72,6 +73,7 @@ type Node struct {
 	stateSyncReactor  *statesync.Reactor      // for hosting and restoring state sync snapshots
 	stateSyncProvider statesync.StateProvider // provides state data for bootstrapping a node
 	stateSyncGenesis  sm.State                // provides the genesis state for state sync
+	stateSyncWG       sync.WaitGroup          // tracks the goroutine started by performStateSync
 	consensusState    *cs.State               // latest consensus state
 	consensusReactor  *cs.Reactor             // for participating in the consensus
 	evidencePool      *evidence.Pool          // tracking evidence
@@ -730,6 +732,25 @@ func (n *Node) OnStart() error {
 	return nil
 }
 
+// stateSyncStopTimeout bounds how long OnStop waits for the state sync goroutine.
+var stateSyncStopTimeout = 10 * time.Second
+
+// waitStateSync waits up to timeout for the state sync goroutine to return and
+// reports whether it did.
+func (n *Node) waitStateSync(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		n.stateSyncWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
 // OnStop stops the Node. It implements service.Service.
 func (n *Node) OnStop() {
 	n.BaseService.OnStop()
@@ -758,6 +779,13 @@ func (n *Node) OnStop() {
 	// now stop the reactors
 	if err := n.sw.Stop(); err != nil {
 		n.Logger.Error("Error closing switch", "err", err)
+	}
+
+	// The state sync goroutine is canceled by the stopped state sync reactor;
+	// wait for it before the stores are closed below, but not forever: an ABCI
+	// call or a state provider that ignores the context could block it.
+	if !n.waitStateSync(stateSyncStopTimeout) {
+		n.Logger.Error("Timed out waiting for the state sync goroutine to stop", "timeout", stateSyncStopTimeout)
 	}
 
 	if mp, ok := n.transport.(*p2p.MultiplexTransport); ok {

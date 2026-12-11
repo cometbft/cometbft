@@ -38,6 +38,9 @@ func TestDecideProposalSameHRSResign(t *testing.T) {
 	})
 	require.NoError(t, err)
 	cs := newStateWithConfig(config, state, pv, kvstore.NewInMemoryApplication())
+	t.Cleanup(func() {
+		require.NoError(t, cs.eventBus.Stop())
+	})
 
 	// The same block both times, as a restarted proposer re-proposes it.
 	block, err := cs.createProposalBlock(context.Background())

@@ -8,8 +8,8 @@
 
 ### BUG FIXES
 
-- `[abci/client]` use a 2 ms automatic socket flush interval to avoid repeated
-  timer wakeups while the socket writer is busy
+- `[abci/client]` specify the existing 20 ns automatic socket flush interval
+  with an explicit duration
   ([\#6191](https://github.com/cometbft/cometbft/pull/6191))
 - `[abci/server]` close the responses channel when a socket connection ends so its `handleResponses` goroutine exits instead of leaking
   ([\#6111](https://github.com/cometbft/cometbft/pull/6111))

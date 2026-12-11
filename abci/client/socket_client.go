@@ -19,7 +19,7 @@ import (
 
 const (
 	reqQueueSize  = 256 // TODO make configurable
-	flushThrottle = 2 * time.Millisecond
+	flushThrottle = 20 * time.Nanosecond
 )
 
 // socketClient is the client side implementation of the Tendermint

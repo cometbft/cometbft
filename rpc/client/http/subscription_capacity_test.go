@@ -14,8 +14,8 @@ func TestWSEventsSubscribeRejectsNegativeCapacity(t *testing.T) {
 	lifecycle := &service.BaseService{}
 	*lifecycle = *service.NewBaseService(nil, "test", lifecycle)
 	events := &WSEvents{BaseService: *service.NewBaseService(nil, "WSEvents", lifecycle)}
-	require.NoError(t, events.BaseService.Start())
-	t.Cleanup(func() { require.NoError(t, events.BaseService.Stop()) })
+	require.NoError(t, events.Start())
+	t.Cleanup(func() { require.NoError(t, events.Stop()) })
 
 	out, err := events.Subscribe(context.Background(), "subscriber", "tm.event = 'NewBlock'", -1)
 	require.EqualError(t, err, "subscription output capacity must be nonnegative")

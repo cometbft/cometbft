@@ -19,6 +19,9 @@
 - `[crypto/encoding]` encode bls12381 keys that a decoder returned, which are pointers, instead of rejecting them as unsupported
 - `[libs/autofile]` unregister the SIGHUP handler in `AutoFile.Close` so a later SIGHUP no longer panics the process with "send on closed channel"
   ([\#6067](https://github.com/cometbft/cometbft/pull/6067))
+- `[mempool]` size the app reactor's `RecvMessageCapacity` for the largest batch it can send, so a
+  tx within `max_tx_bytes` no longer tears down the peer when `0 < max_batch_bytes < max_tx_bytes`
+  ([\#6216](https://github.com/cometbft/cometbft/pull/6216))
 - `[p2p]` fix a node evicting a connected peer from its peer set, and then redialing it without
   pause, after two connections to that peer raced to be added; `PeerSet.Remove` now removes only
   the peer it is given

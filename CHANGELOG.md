@@ -10,7 +10,6 @@
 
 - `[rpc]` reject negative WebSocket subscription output capacity before subscribing
   ([\#6200](https://github.com/cometbft/cometbft/pull/6200))
-
 - `[abci/server]` close the responses channel when a socket connection ends so its `handleResponses` goroutine exits instead of leaking
   ([\#6111](https://github.com/cometbft/cometbft/pull/6111))
 - `[cmd]` reject negative `--v` and `--n` counts in `cometbft testnet` with an error instead of panicking

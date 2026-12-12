@@ -666,13 +666,16 @@ func (w *WSEvents) Subscribe(ctx context.Context, _, query string,
 		return nil, errNotRunning
 	}
 
-	if err := w.ws.Subscribe(ctx, query); err != nil {
-		return nil, err
-	}
-
 	outCap := 1
 	if len(outCapacity) > 0 {
 		outCap = outCapacity[0]
+	}
+	if outCap < 0 {
+		return nil, errors.New("subscription output capacity must be nonnegative")
+	}
+
+	if err := w.ws.Subscribe(ctx, query); err != nil {
+		return nil, err
 	}
 
 	outc := make(chan ctypes.ResultEvent, outCap)

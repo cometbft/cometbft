@@ -207,6 +207,12 @@ go.sum: go.mod
 	@go mod tidy
 .PHONY: go.sum
 
+#? tidy-all: Run go mod tidy on every Go module in the repo
+tidy-all:
+	@echo "--> Running go mod tidy on all modules"
+	@find . -name go.mod -not -path "./.git/*" -execdir go mod tidy \;
+.PHONY: tidy-all
+
 #? draw_deps: Generate deps graph
 draw_deps:
 	@# requires brew install graphviz or apt-get install graphviz
@@ -253,13 +259,13 @@ format:
 #? lint: Run latest golangci-lint linter
 lint:
 	@echo "--> Running linter"
-	@go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.3 run
+	@go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run
 .PHONY: lint
 
 #? lint: Run latest golangci-lint linter and apply fixes
 lint-fix:
 	@echo "--> Running linter"
-	@go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.3 run --fix
+	@go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --fix
 .PHONY: lint-fix
 
 #? lint-typo: Run codespell to check typos

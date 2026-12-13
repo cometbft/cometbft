@@ -117,7 +117,9 @@ func NewWS(remoteAddr, endpoint string, options ...func(*WSClient)) (*WSClient, 
 		Address:  parsedURL.GetTrimmedHostWithPath(),
 		Username: username,
 		Password: password,
-		Dialer:   dialFn,
+		Dialer: func(network, addr string) (net.Conn, error) {
+			return dialFn(context.Background(), network, addr)
+		},
 		Endpoint: endpoint,
 
 		maxReconnectAttempts: defaultMaxReconnectAttempts,
@@ -381,7 +383,8 @@ func (c *WSClient) reconnectRoutine() {
 		LOOP:
 			for {
 				select {
-				case <-c.reconnectAfter:
+				case err := <-c.reconnectAfter:
+					c.Logger.Debug("dropping a reconnect request already handled", "err", err)
 				default:
 					break LOOP
 				}

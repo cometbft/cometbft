@@ -17,7 +17,6 @@
 - `[cmd]` reject negative `--v` and `--n` counts in `cometbft testnet` with an error instead of panicking
   ([\#6139](https://github.com/cometbft/cometbft/pull/6139))
 - `[crypto/encoding]` encode bls12381 keys that a decoder returned, which are pointers, instead of rejecting them as unsupported
-- `[p2p/conn]` reject a SecretConnection handshake whose ephemeral public key is not exactly 32 bytes, instead of zero-padding a short key or truncating a long one
 - `[libs/autofile]` unregister the SIGHUP handler in `AutoFile.Close` so a later SIGHUP no longer panics the process with "send on closed channel"
   ([\#6067](https://github.com/cometbft/cometbft/pull/6067))
 - `[p2p]` fix a node evicting a connected peer from its peer set, and then redialing it without
@@ -26,6 +25,8 @@
   ([\#6101](https://github.com/cometbft/cometbft/issues/6101))
 - `[p2p]` make `MultiplexTransport.Close` idempotent so a second call no longer panics with "close of closed channel"
   ([\#6203](https://github.com/cometbft/cometbft/pull/6203))
+- `[p2p/conn]` reject a SecretConnection handshake whose ephemeral public key is not exactly 32 bytes, instead of zero-padding a short key or truncating a long one
+  ([\#6219](https://github.com/cometbft/cometbft/pull/6219))
 - `[rpc]` reject out-of-range `/genesis_chunked` indices that wrap to a negative int instead of panicking
   ([\#6070](https://github.com/cometbft/cometbft/pull/6070))
 - `[lp2p]` size the system-wide connection limit in custom limits mode from `max_peers` instead of `max_peer_streams`

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	gogotypes "github.com/cosmos/gogoproto/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/cometbft/cometbft/crypto/ed25519"
 	"github.com/cometbft/cometbft/libs/async"
 	cmtos "github.com/cometbft/cometbft/libs/os"
+	"github.com/cometbft/cometbft/libs/protoio"
 	cmtrand "github.com/cometbft/cometbft/libs/rand"
 )
 
@@ -59,6 +61,49 @@ func TestSecretConnectionHandshake(t *testing.T) {
 	}
 	if err := barSecConn.Close(); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestShareEphPubKeyLength checks that the remote ephemeral public key must be
+// exactly 32 bytes. Anything else is an error, not a zero-padded or truncated key.
+func TestShareEphPubKeyLength(t *testing.T) {
+	testCases := []struct {
+		name    string
+		length  int
+		wantErr bool
+	}{
+		{"empty key", 0, true},
+		{"one byte short", 31, true},
+		{"one byte long", 33, true},
+		{"ML-KEM-768 public key size", 1184, true},
+		{"exact 32-byte key", 32, false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fooConn, barConn := makeKVStoreConnPair()
+
+			var locEphPub [32]byte
+			locEphPub[0] = 1
+
+			// Play the remote peer: send a key of the test length, then read ours.
+			go func() {
+				remote := make([]byte, tc.length)
+				_, _ = protoio.NewDelimitedWriter(barConn).WriteMsg(&gogotypes.BytesValue{Value: remote})
+				var ours gogotypes.BytesValue
+				_, _ = protoio.NewDelimitedReader(barConn, 1024*1024).ReadMsg(&ours)
+			}()
+
+			remEphPub, err := shareEphPubKey(fooConn, &locEphPub)
+			if tc.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "must be 32 bytes")
+				assert.Nil(t, remEphPub)
+			} else {
+				require.NoError(t, err)
+				assert.NotNil(t, remEphPub)
+			}
+		})
 	}
 }
 

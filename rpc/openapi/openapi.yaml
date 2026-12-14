@@ -277,6 +277,7 @@ paths:
         - Info
       description: |
         Get CometBFT status including node info, pubkey, latest block hash, app hash, block height and time.
+        During the paired compatibility window the validator public key is Ed25519.
       responses:
         "200":
           description: Status of the node
@@ -607,7 +608,9 @@ paths:
       tags:
         - Info
       description: |
-        Get Commit.
+        During the paired compatibility window, the returned commit contains
+        only Ed25519 signatures, including for nil votes. The header is unchanged.
+        Use `/pq_commit` to retrieve the native certificate.
 
         If the `height` field is set to a non-default value, upon success, the
         `Cache-Control` header will be set with the default maximum age.
@@ -627,6 +630,24 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /pq_commit:
+    get:
+      summary: Get the native consensus certificate at a specified height
+      operationId: pq_commit
+      parameters:
+        - $ref: "#/paths/~1commit/get/parameters/0"
+      tags:
+        - Info
+      description: |
+        Returns the native signed header. When either the current or next
+        validator set is paired, `hashed_params` contains the preimage of the
+        header's consensus hash. Paired precommits carry ML-DSA-65 signatures
+        and, during the compatibility window, Ed25519 legacy signatures.
+      responses:
+        "200":
+          $ref: "#/paths/~1commit/get/responses/200"
+        "500":
+          $ref: "#/paths/~1commit/get/responses/500"
   /validators:
     get:
       summary: Get validator set at a specified height
@@ -660,12 +681,14 @@ paths:
       description: |
         Get Validators. Validators are sorted first by voting power
         (descending), then by address (ascending).
+        During the paired compatibility window this returns Ed25519 keys.
+        Use `/pq_validators` to retrieve the native keys in the same order.
 
         If the `height` field is set to a non-default value, upon success, the
         `Cache-Control` header will be set with the default maximum age.
       responses:
         "200":
-          description: Commit results.
+          description: Validator set page.
           content:
             application/json:
               schema:
@@ -676,6 +699,24 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /pq_validators:
+    get:
+      summary: Get native validator keys at a specified height
+      operationId: pq_validators
+      parameters:
+        - $ref: "#/paths/~1validators/get/parameters/0"
+        - $ref: "#/paths/~1validators/get/parameters/1"
+        - $ref: "#/paths/~1validators/get/parameters/2"
+      tags:
+        - Info
+      description: |
+        Returns native validator keys, including the full paired key during
+        migration. Addresses, voting power and pagination match `/validators`.
+      responses:
+        "200":
+          $ref: "#/paths/~1validators/get/responses/200"
+        "500":
+          $ref: "#/paths/~1validators/get/responses/500"
   /genesis:
     get:
       summary: Get Genesis
@@ -1643,6 +1684,20 @@ components:
               properties:
                 header:
                   $ref: "#/components/schemas/BlockHeader"
+                hashed_params:
+                  type: object
+                  description: Consensus hash preimage for paired sets on /pq_commit.
+                  properties:
+                    block_max_bytes:
+                      type: string
+                    block_max_gas:
+                      type: string
+                    pq_validators_hash:
+                      type: string
+                      format: byte
+                    pq_next_validators_hash:
+                      type: string
+                      format: byte
                 commit:
                   required:
                     - "height"
@@ -1675,6 +1730,10 @@ components:
                           signature:
                             type: string
                             example: "14jaTQXYRt8kbLKEhdHq7AXycrFImiLuZx50uOjs2+Zv+2i7RTG/jnObD07Jo2ubZ8xd7bNBJMqkgtkd0oQHAw=="
+                          legacy_signature:
+                            type: string
+                            format: byte
+                            description: Ed25519 compatibility precommit on /pq_commit.
                   type: object
               type: object
             canonical:

@@ -7,6 +7,7 @@ import (
 
 	"github.com/cometbft/cometbft/crypto"
 	"github.com/cometbft/cometbft/crypto/batch"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	"github.com/cometbft/cometbft/crypto/tmhash"
 	cmtmath "github.com/cometbft/cometbft/libs/math"
 	cmterrors "github.com/cometbft/cometbft/types/errors"
@@ -33,6 +34,24 @@ func VerifyCommit(chainID string, vals *ValidatorSet, blockID BlockID,
 	// run a basic validation of the arguments
 	if err := verifyBasicValsAndCommit(vals, commit, height, blockID); err != nil {
 		return err
+	}
+
+	// Only full nodes require the compatibility certificate. Light clients
+	// and evidence verification rely on the primary signatures alone.
+	for i, sig := range commit.Signatures {
+		if sig.BlockIDFlag == BlockIDFlagAbsent || !vals.IsPaired() {
+			if len(sig.LegacySignature) != 0 {
+				return fmt.Errorf("unexpected legacy signature at index %d", i)
+			}
+			continue
+		}
+		if err := sig.ValidateBasic(); err != nil {
+			return fmt.Errorf("invalid commit signature at index %d: %w", i, err)
+		}
+		vote := commit.GetVote(int32(i))
+		if err := vote.verifyLegacySignature(chainID, vals.Validators[i].PubKey); err != nil {
+			return fmt.Errorf("invalid commit signature at index %d: %w", i, err)
+		}
 	}
 
 	// calculate voting power needed. Note that total voting power is capped to
@@ -469,15 +488,26 @@ func verifyCommitSingle(
 
 		voteSignBytes = commit.VoteSignBytes(chainID, int32(idx))
 
+		pairedKey, paired := val.PubKey.(mldsa65.PairedPubKey)
 		cacheKey, cacheHit := "", false
 		if verifiedSignatureCache != nil {
 			cacheKey = string(commitSig.Signature)
+			if paired {
+				// The Ed25519 address is unchanged by ML-DSA key rotation.
+				cacheKey += string(tmhash.Sum(pairedKey.Primary().Bytes()))
+			}
 			cacheVal, sigIsInCache := verifiedSignatureCache.Get(cacheKey)
 			cacheHit = sigIsInCache && bytes.Equal(cacheVal.ValidatorAddress, val.PubKey.Address()) && bytes.Equal(cacheVal.VoteSignBytes, voteSignBytes)
 		}
 
 		if !cacheHit {
 			if !val.PubKey.VerifySignature(voteSignBytes, commitSig.Signature) {
+				// Trusting verification counts the intersection of signing keys,
+				// not merely matching addresses. A rotated key has no overlap.
+				// Evidence and verification against the current set stay strict.
+				if paired && !lookUpByIndex && !countAllSignatures {
+					continue
+				}
 				return fmt.Errorf("wrong signature (#%d): %X", idx, commitSig.Signature)
 			}
 			if verifiedSignatureCache != nil {

@@ -14,6 +14,14 @@ import (
 // validator signed it.
 var DefaultTrustLevel = cmtmath.Fraction{Numerator: 1, Denominator: 3}
 
+// Crossing activation requires an intermediate header authenticating the first
+// paired validator set. Legacy signatures never count towards PQ trust.
+type errCrossesActivation struct{}
+
+func (errCrossesActivation) Error() string {
+	return "cannot skip from legacy to paired consensus without a trusted paired set"
+}
+
 // VerifyNonAdjacent verifies non-adjacent untrustedHeader against
 // trustedHeader. It ensures that:
 //
@@ -52,6 +60,23 @@ func VerifyNonAdjacent(
 		return ErrInvalidHeader{err}
 	}
 
+	// The caller may supply either the current or the next trusted set. Its
+	// Ed25519 projection alone cannot authenticate the ML-DSA signing keys.
+	if hp := trustedHeader.HashedParams; hp != nil {
+		if err := trustedVals.ValidateBasic(); err != nil {
+			return fmt.Errorf("invalid trusted validator set: %w", err)
+		}
+		root := trustedVals.Hash()
+		if !bytes.Equal(root, hp.PQValidatorsHash) && !bytes.Equal(root, hp.PQNextValidatorsHash) {
+			return errors.New("trusted validator set does not match either native validator commitment")
+		}
+	} else if trustedVals.IsPaired() {
+		return errors.New("missing trusted consensus hash preimage for paired validators")
+	}
+	if !trustedVals.IsPaired() && untrustedVals.IsPaired() {
+		return errCrossesActivation{}
+	}
+
 	verifiedSignatureCache := types.NewSignatureCache()
 	// Ensure that +`trustLevel` (default 1/3) or more of last trusted validators signed correctly.
 	err := trustedVals.VerifyCommitLightTrustingWithCache(trustedHeader.ChainID, untrustedHeader.Commit, trustLevel, verifiedSignatureCache)
@@ -83,6 +108,7 @@ func VerifyNonAdjacent(
 //	a) trustedHeader can still be trusted (if not, ErrOldHeaderExpired is returned)
 //	b) untrustedHeader is valid (if not, ErrInvalidHeader is returned)
 //	c) untrustedHeader.ValidatorsHash equals trustedHeader.NextValidatorsHash
+//	   and, for paired keys, both native validator roots also agree
 //	d) more than 2/3 of new validators (untrustedVals) have signed h2
 //	  (otherwise, ErrInvalidHeader is returned)
 //	e) headers are adjacent.
@@ -112,12 +138,7 @@ func VerifyAdjacent(
 		return ErrInvalidHeader{err}
 	}
 
-	// Check the validator hashes are the same
-	if !bytes.Equal(untrustedHeader.ValidatorsHash, trustedHeader.NextValidatorsHash) {
-		err := fmt.Errorf("expected old header next validators (%X) to match those from new header (%X)",
-			trustedHeader.NextValidatorsHash,
-			untrustedHeader.ValidatorsHash,
-		)
+	if err := verifyNextValidators(trustedHeader, untrustedHeader, untrustedVals); err != nil {
 		return err
 	}
 
@@ -127,6 +148,20 @@ func VerifyAdjacent(
 		return ErrInvalidHeader{err}
 	}
 
+	return nil
+}
+
+// Both validator commitments must agree, even if the Ed25519 keys stay the
+// same across an ML-DSA rotation. The caller validates the new validator set.
+func verifyNextValidators(old, next *types.SignedHeader, nextVals *types.ValidatorSet) error {
+	if !bytes.Equal(next.ValidatorsHash, old.NextValidatorsHash) {
+		return fmt.Errorf("expected old header next validators (%X) to match those from new header (%X)",
+			old.NextValidatorsHash, next.ValidatorsHash)
+	}
+	if nextVals.IsPaired() && (old.HashedParams == nil || next.HashedParams == nil ||
+		!bytes.Equal(old.HashedParams.PQNextValidatorsHash, next.HashedParams.PQValidatorsHash)) {
+		return errors.New("paired validators do not match the previous header's next validator commitment")
+	}
 	return nil
 }
 
@@ -145,7 +180,9 @@ func Verify(
 		return VerifyNonAdjacent(trustedHeader, trustedVals, untrustedHeader, untrustedVals,
 			trustingPeriod, now, maxClockDrift, trustLevel)
 	}
-
+	if trustedVals.IsPaired() && trustedHeader.HashedParams == nil {
+		return errors.New("missing trusted consensus hash preimage for paired validators")
+	}
 	return VerifyAdjacent(trustedHeader, untrustedHeader, untrustedVals, trustingPeriod, now, maxClockDrift)
 }
 
@@ -179,15 +216,18 @@ func verifyNewHeaderAndVals(
 			maxClockDrift)
 	}
 
-	if !bytes.Equal(untrustedHeader.ValidatorsHash, untrustedVals.Hash()) {
-		return fmt.Errorf("expected new header validators (%X) to match those that were supplied (%X) at height %d",
-			untrustedHeader.ValidatorsHash,
-			untrustedVals.Hash(),
-			untrustedHeader.Height,
-		)
+	if err := trustedHeader.ValidateHashedParams(); err != nil {
+		return fmt.Errorf("invalid trusted header: %w", err)
 	}
-
-	return nil
+	if trustedHeader.HashedParams != nil || untrustedHeader.HashedParams != nil {
+		if err := untrustedVals.ValidateBasic(); err != nil {
+			return fmt.Errorf("invalid validator set: %w", err)
+		}
+	}
+	if trustedHeader.HashedParams != nil && !untrustedVals.IsPaired() {
+		return errors.New("cannot downgrade from paired consensus to legacy validators")
+	}
+	return untrustedHeader.ValidateValidatorSet(untrustedVals)
 }
 
 // ValidateTrustLevel checks that trustLevel is within the allowed range [1/3,

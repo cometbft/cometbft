@@ -209,13 +209,16 @@ func (voteSet *VoteSet) addVote(vote *Vote) (added bool, err error) {
 
 	// If we already know of this vote, return false.
 	if existing, ok := voteSet.getVote(valIndex, blockKey, &vote.BlockID); ok {
-		if bytes.Equal(existing.Signature, vote.Signature) {
+		if bytes.Equal(existing.Signature, vote.Signature) && bytes.Equal(existing.LegacySignature, vote.LegacySignature) {
 			return false, nil // duplicate
 		}
 		return false, fmt.Errorf("existing vote: %v; new vote: %v: %w", existing, vote, ErrVoteNonDeterministicSignature)
 	}
 
 	// Check signature.
+	if err := vote.verifyLegacySignature(voteSet.chainID, val.PubKey); err != nil {
+		return false, err
+	}
 	if voteSet.extensionsEnabled {
 		if err := vote.VerifyVoteAndExtension(voteSet.chainID, val.PubKey); err != nil {
 			return false, fmt.Errorf("failed to verify extended vote with ChainID %s and PubKey %s: %w", voteSet.chainID, val.PubKey, err)

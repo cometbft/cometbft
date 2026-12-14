@@ -66,6 +66,10 @@
 
 ### FEATURES
 
+- `[consensus]` add opt-in ML-DSA-65 consensus with Ed25519 precommit
+  certificates for legacy IBC clients and paired validator commitments in
+  `ConsensusHash` ([#6220](https://github.com/cometbft/cometbft/issues/6220))
+
 ### STATE-BREAKING
 
 - `[evidence]` fix block hash calculation ([\#6138](https://github.com/cometbft/cometbft/pull/6138))

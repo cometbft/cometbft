@@ -24,18 +24,20 @@ const (
 	// MaxBlockPartsCount is the maximum number of block parts.
 	MaxBlockPartsCount = (MaxBlockSizeBytes / BlockPartSizeBytes) + 1
 
-	ABCIPubKeyTypeEd25519      = ed25519.KeyType
-	ABCIPubKeyTypeSecp256k1    = secp256k1.KeyType
-	ABCIPubKeyTypeBls12381     = bls12381.KeyType
-	ABCIPubKeyTypeMlDsa65      = mldsa65.KeyType
-	ABCIPubKeyTypeSecp256k1Eth = secp256k1eth.KeyType
+	ABCIPubKeyTypeEd25519        = ed25519.KeyType
+	ABCIPubKeyTypeSecp256k1      = secp256k1.KeyType
+	ABCIPubKeyTypeBls12381       = bls12381.KeyType
+	ABCIPubKeyTypeMlDsa65        = mldsa65.KeyType
+	ABCIPubKeyTypeMlDsa65Ed25519 = mldsa65.PairedKeyType
+	ABCIPubKeyTypeSecp256k1Eth   = secp256k1eth.KeyType
 )
 
 var ABCIPubKeyTypesToNames = map[string]string{
-	ABCIPubKeyTypeEd25519:      ed25519.PubKeyName,
-	ABCIPubKeyTypeSecp256k1:    secp256k1.PubKeyName,
-	ABCIPubKeyTypeMlDsa65:      mldsa65.PubKeyName,
-	ABCIPubKeyTypeSecp256k1Eth: secp256k1eth.PubKeyName,
+	ABCIPubKeyTypeEd25519:        ed25519.PubKeyName,
+	ABCIPubKeyTypeSecp256k1:      secp256k1.PubKeyName,
+	ABCIPubKeyTypeMlDsa65:        mldsa65.PubKeyName,
+	ABCIPubKeyTypeMlDsa65Ed25519: mldsa65.PairedPubKeyName,
+	ABCIPubKeyTypeSecp256k1Eth:   secp256k1eth.PubKeyName,
 }
 
 func init() {
@@ -127,10 +129,9 @@ func DefaultConsensusParams() *ConsensusParams {
 	}
 }
 
-// DefaultBlockParams returns a default BlockParams. MaxBytes budgets 21MiB
-// for data plus the worst-case commit for a maximum-size validator set
-// (MaxVotesCount validators at MaxSignatureSize), so the default stays valid
-// for any pub key type and validator count.
+// DefaultBlockParams budgets 21 MiB for data plus a maximum-size single-signature
+// commit. During paired operation the data budget shrinks by 66 bytes per
+// validator to accommodate the additional Ed25519 signatures.
 func DefaultBlockParams() BlockParams {
 	return BlockParams{
 		MaxBytes: 22020096 + MaxCommitBytes(MaxVotesCount), // ~53MiB
@@ -323,23 +324,34 @@ func (params ConsensusParams) ValidateUpdate(updated *cmtproto.ConsensusParams, 
 // This allows the ConsensusParams to evolve more without breaking the block
 // protocol. No need for a Merkle tree here, just a small struct to hash.
 func (params ConsensusParams) Hash() []byte {
-	hasher := tmhash.New()
-
-	hp := cmtproto.HashedParams{
+	return HashConsensusParams(&cmtproto.HashedParams{
 		BlockMaxBytes: params.Block.MaxBytes,
 		BlockMaxGas:   params.Block.MaxGas,
-	}
+	})
+}
 
+// HashedParams returns the additional proof carried by a native paired signed
+// header. The block before activation already commits to the first paired set.
+// Ordinary chains need no proof and retain the original ConsensusHash.
+func (params ConsensusParams) HashedParams(current, next *ValidatorSet) *cmtproto.HashedParams {
+	if !current.IsPaired() && !next.IsPaired() {
+		return nil
+	}
+	return &cmtproto.HashedParams{
+		BlockMaxBytes:        params.Block.MaxBytes,
+		BlockMaxGas:          params.Block.MaxGas,
+		PQValidatorsHash:     current.Hash(),
+		PQNextValidatorsHash: next.Hash(),
+	}
+}
+
+// HashConsensusParams computes the ConsensusHash of a protobuf preimage.
+func HashConsensusParams(hp *cmtproto.HashedParams) []byte {
 	bz, err := hp.Marshal()
 	if err != nil {
 		panic(err)
 	}
-
-	_, err = hasher.Write(bz)
-	if err != nil {
-		panic(err)
-	}
-	return hasher.Sum(nil)
+	return tmhash.Sum(bz)
 }
 
 // Update returns a copy of the params with updates from the non-zero fields of p2.

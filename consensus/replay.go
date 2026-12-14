@@ -351,8 +351,11 @@ func (h *Handshaker) ReplayBlocksWithContext(
 				if err != nil {
 					return nil, err
 				}
-				state.Validators = types.NewValidatorSet(vals)
-				state.NextValidators = types.NewValidatorSet(vals).CopyIncrementProposerPriority(1)
+				state.Validators, err = types.NewValidatorSetChecked(vals)
+				if err != nil {
+					return nil, fmt.Errorf("invalid InitChain validator set: %w", err)
+				}
+				state.NextValidators = state.Validators.CopyIncrementProposerPriority(1)
 			} else if len(h.genDoc.Validators) == 0 {
 				// If validator set is not set in genesis and still empty after InitChain, exit.
 				return nil, fmt.Errorf("validator set is nil in genesis and still empty after InitChain")
@@ -361,6 +364,9 @@ func (h *Handshaker) ReplayBlocksWithContext(
 			if res.ConsensusParams != nil {
 				state.ConsensusParams = state.ConsensusParams.Update(res.ConsensusParams)
 				state.Version.Consensus.App = state.ConsensusParams.Version.App
+			}
+			if state.Validators.IsPaired() && !types.IsValidPubkeyType(state.ConsensusParams.Validator, types.ABCIPubKeyTypeMlDsa65Ed25519) {
+				return nil, fmt.Errorf("InitChain returned paired validators without enabling paired consensus keys")
 			}
 			// We update the last results hash with the empty hash, to conform with RFC-6962.
 			state.LastResultsHash = merkle.HashFromByteSlices(nil)

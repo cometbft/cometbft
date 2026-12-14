@@ -522,6 +522,10 @@ trust_height = {{ .StateSync.TrustHeight }}
 trust_hash = "{{ .StateSync.TrustHash }}"
 trust_period = "{{ .StateSync.TrustPeriod }}"
 
+# Require an ML-DSA-65 paired checkpoint and native PQ endpoints. Enable
+# when syncing from a checkpoint at or after paired consensus activation.
+require_paired = {{ .StateSync.RequirePaired }}
+
 # Time to spend discovering snapshots before initiating a restore.
 discovery_time = "{{ .StateSync.DiscoveryTime }}"
 

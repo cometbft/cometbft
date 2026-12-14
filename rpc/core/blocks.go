@@ -147,10 +147,47 @@ func (env *Environment) BlockByHash(_ *rpctypes.Context, hash []byte) (*ctypes.R
 	return &ctypes.ResultBlock{BlockID: blockMeta.BlockID, Block: block}, nil
 }
 
-// Commit gets block commit at a given height.
+// Commit gets the signed header at a given height, using Ed25519 precommits
+// during the legacy compatibility window.
 // If no height is provided, it will fetch the commit for the latest block.
 // More: https://docs.cometbft.com/v0.38/spec/rpc/#info-commit
 func (env *Environment) Commit(_ *rpctypes.Context, heightPtr *int64) (*ctypes.ResultCommit, error) {
+	result, err := env.commit(heightPtr)
+	if err != nil || result == nil {
+		return nil, err
+	}
+	result.Commit = result.Commit.LegacyCommit()
+	return result, nil
+}
+
+// PQCommit gets the native commit and, for paired validator sets, the preimage
+// authenticating both the current and next sets against the signed header.
+func (env *Environment) PQCommit(_ *rpctypes.Context, heightPtr *int64) (*ctypes.ResultCommit, error) {
+	result, err := env.commit(heightPtr)
+	if err != nil || result == nil {
+		return nil, err
+	}
+	height := result.Height
+	current, err := env.StateStore.LoadValidators(height)
+	if err != nil {
+		return nil, err
+	}
+	next, err := env.StateStore.LoadValidators(height + 1)
+	if err != nil {
+		return nil, err
+	}
+	params, err := env.StateStore.LoadConsensusParams(height)
+	if err != nil {
+		return nil, err
+	}
+	result.HashedParams = params.HashedParams(current, next)
+	if err := result.ValidateHashedParams(); err != nil {
+		return nil, fmt.Errorf("invalid consensus parameters at height %d: %w", height, err)
+	}
+	return result, nil
+}
+
+func (env *Environment) commit(heightPtr *int64) (*ctypes.ResultCommit, error) {
 	height, err := env.getHeight(env.BlockStore.Height(), heightPtr)
 	if err != nil {
 		return nil, err

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/cometbft/cometbft/crypto/tmhash"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 )
 
@@ -33,14 +34,7 @@ func (lb LightBlock) ValidateBasic(chainID string) error {
 		return fmt.Errorf("invalid validator set: %w", err)
 	}
 
-	// make sure the validator set is consistent with the header
-	if valSetHash := lb.ValidatorSet.Hash(); !bytes.Equal(lb.ValidatorsHash, valSetHash) {
-		return fmt.Errorf("expected validator hash of header to match validator set hash (%X != %X)",
-			lb.ValidatorsHash, valSetHash,
-		)
-	}
-
-	return nil
+	return lb.SignedHeader.ValidateValidatorSet(lb.ValidatorSet)
 }
 
 // String returns a string representation of the LightBlock
@@ -118,6 +112,47 @@ type SignedHeader struct {
 	*Header `json:"header"`
 
 	Commit *Commit `json:"commit"`
+	// Only the native paired view carries the ConsensusHash preimage.
+	HashedParams *cmtproto.HashedParams `json:"hashed_params,omitempty"`
+}
+
+// ValidateHashedParams checks the optional preimage against the existing
+// 32-byte header leaf. Whether it is required depends on the validator set.
+func (sh SignedHeader) ValidateHashedParams() error {
+	hp := sh.HashedParams
+	if hp == nil {
+		return nil
+	}
+	if sh.Header == nil || len(hp.PQValidatorsHash) != tmhash.Size || len(hp.PQNextValidatorsHash) != tmhash.Size {
+		return errors.New("invalid paired validator commitments")
+	}
+	if !bytes.Equal(HashConsensusParams(hp), sh.ConsensusHash) {
+		return errors.New("hashed parameters do not match header consensus hash")
+	}
+	return nil
+}
+
+// ValidateValidatorSet binds both views to the same header. At the height
+// before activation the current set is still unpaired but the proof already
+// authenticates the next set.
+func (sh SignedHeader) ValidateValidatorSet(vals *ValidatorSet) error {
+	if sh.Header == nil || vals.IsNilOrEmpty() {
+		return errors.New("missing header or validator set")
+	}
+	if err := sh.ValidateHashedParams(); err != nil {
+		return err
+	}
+	if vals.IsPaired() && sh.HashedParams == nil {
+		return errors.New("missing consensus hash preimage for paired validators")
+	}
+	if sh.HashedParams != nil && !bytes.Equal(vals.Hash(), sh.HashedParams.PQValidatorsHash) {
+		return errors.New("native validator set does not match paired commitment")
+	}
+	if root := vals.HashForHeight(sh.Height); !bytes.Equal(sh.ValidatorsHash, root) {
+		return fmt.Errorf("expected new header validators (%X) to match those that were supplied (%X) at height %d",
+			sh.ValidatorsHash, root, sh.Height)
+	}
+	return nil
 }
 
 // IsEmpty returns true if both the header and commit are nil.
@@ -141,6 +176,9 @@ func (sh SignedHeader) ValidateBasic(chainID string) error {
 
 	if err := sh.Header.ValidateBasic(); err != nil {
 		return fmt.Errorf("invalid header: %w", err)
+	}
+	if err := sh.ValidateHashedParams(); err != nil {
+		return err
 	}
 	if err := sh.Commit.ValidateBasic(); err != nil {
 		return fmt.Errorf("invalid commit: %w", err)
@@ -187,6 +225,7 @@ func (sh *SignedHeader) ToProto() *cmtproto.SignedHeader {
 	}
 
 	psh := new(cmtproto.SignedHeader)
+	psh.HashedParams = sh.HashedParams
 	if sh.Header != nil {
 		psh.Header = sh.Header.ToProto()
 	}
@@ -205,6 +244,7 @@ func SignedHeaderFromProto(shp *cmtproto.SignedHeader) (*SignedHeader, error) {
 	}
 
 	sh := new(SignedHeader)
+	sh.HashedParams = shp.HashedParams
 
 	if shp.Header != nil {
 		h, err := HeaderFromProto(shp.Header)

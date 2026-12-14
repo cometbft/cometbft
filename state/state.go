@@ -227,6 +227,15 @@ func FromProto(pb *cmtstate.State) (*State, error) { //nolint:golint
 //------------------------------------------------------------------------
 // Create a block from the latest state
 
+// ConsensusHash commits to the native validator sets when paired keys are in
+// use, independently of the Ed25519 roots exposed in the legacy header fields.
+func (state State) ConsensusHash() []byte {
+	if hp := state.ConsensusParams.HashedParams(state.Validators, state.NextValidators); hp != nil {
+		return types.HashConsensusParams(hp)
+	}
+	return state.ConsensusParams.Hash()
+}
+
 // MakeBlock builds a block from the current state with the given txs, commit,
 // and evidence. Note it also takes a proposerAddress because the state does not
 // track rounds, and hence does not know the correct proposer. TODO: fix this!
@@ -257,8 +266,8 @@ func (state State) MakeBlock(
 	block.Populate(
 		state.Version.Consensus, state.ChainID,
 		timestamp, state.LastBlockID,
-		state.Validators.Hash(), state.NextValidators.Hash(),
-		state.ConsensusParams.Hash(), state.AppHash, state.LastResultsHash,
+		state.Validators.HashForHeight(height), state.NextValidators.HashForHeight(height+1),
+		state.ConsensusHash(), state.AppHash, state.LastResultsHash,
 		proposerAddress,
 	)
 
@@ -355,7 +364,7 @@ func MakeGenesisState(genDoc *types.GenesisDoc) (State, error) {
 	}
 
 	var validatorSet, nextValidatorSet *types.ValidatorSet
-	if genDoc.Validators == nil {
+	if len(genDoc.Validators) == 0 {
 		validatorSet = types.NewValidatorSet(nil)
 		nextValidatorSet = types.NewValidatorSet(nil)
 	} else {
@@ -363,8 +372,11 @@ func MakeGenesisState(genDoc *types.GenesisDoc) (State, error) {
 		for i, val := range genDoc.Validators {
 			validators[i] = types.NewValidator(val.PubKey, val.Power)
 		}
-		validatorSet = types.NewValidatorSet(validators)
-		nextValidatorSet = types.NewValidatorSet(validators).CopyIncrementProposerPriority(1)
+		validatorSet, err = types.NewValidatorSetChecked(validators)
+		if err != nil {
+			return State{}, fmt.Errorf("invalid genesis validator set: %w", err)
+		}
+		nextValidatorSet = validatorSet.CopyIncrementProposerPriority(1)
 	}
 
 	return State{

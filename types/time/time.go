@@ -32,7 +32,37 @@ func NewWeightedTime(time time.Time, weight int64) *WeightedTime {
 }
 
 // WeightedMedian computes weighted median time for a given array of WeightedTime and the total voting power.
+// It returns the earliest time whose cumulative weight is strictly greater than half of totalVotingPower,
+// so that a set of times holding at most half of the weight cannot select the median on its own.
 func WeightedMedian(weightedTimes []*WeightedTime, totalVotingPower int64) (res time.Time) {
+	median := totalVotingPower / 2
+
+	sort.Slice(weightedTimes, func(i, j int) bool {
+		if weightedTimes[i] == nil {
+			return false
+		}
+		if weightedTimes[j] == nil {
+			return true
+		}
+		return weightedTimes[i].Time.Before(weightedTimes[j].Time)
+	})
+
+	for _, weightedTime := range weightedTimes {
+		if weightedTime != nil {
+			if median < weightedTime.Weight {
+				res = weightedTime.Time
+				break
+			}
+			median -= weightedTime.Weight
+		}
+	}
+	return
+}
+
+// WeightedMedianLegacy is the pre-GHSA-xhmq-g59g-c4cv median: the earliest time whose
+// cumulative weight reaches at least half of totalVotingPower. Only used to accept blocks
+// that unpatched proposers built under the old rule.
+func WeightedMedianLegacy(weightedTimes []*WeightedTime, totalVotingPower int64) (res time.Time) {
 	median := totalVotingPower / 2
 
 	sort.Slice(weightedTimes, func(i, j int) bool {

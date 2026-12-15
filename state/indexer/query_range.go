@@ -93,6 +93,9 @@ func (qr QueryRange) UpperBoundValue() any {
 
 // LookForRangesWithHeight returns a mapping of QueryRanges and the matching indexes in
 // the provided query conditions.
+//
+// Conditions are implicitly ANDed, so when several range conditions apply to
+// the same key, the tightest lower and upper bounds are kept.
 func LookForRangesWithHeight(conditions []syntax.Condition) (queryRange QueryRanges, indexes []int, heightRange QueryRange) {
 	queryRange = make(QueryRanges)
 	for i, c := range conditions {
@@ -101,39 +104,15 @@ func LookForRangesWithHeight(conditions []syntax.Condition) (queryRange QueryRan
 			r, ok := queryRange[c.Tag]
 			if !ok {
 				r = QueryRange{Key: c.Tag}
-				if c.Tag == types.BlockHeightKey || c.Tag == types.TxHeightKey {
+				if heightKey {
 					heightRange = QueryRange{Key: c.Tag}
 				}
 			}
 
-			switch c.Op {
-			case syntax.TGt:
-				if heightKey {
-					heightRange.LowerBound = conditionArg(c)
-				}
-				r.LowerBound = conditionArg(c)
-
-			case syntax.TGeq:
-				r.IncludeLowerBound = true
-				r.LowerBound = conditionArg(c)
-				if heightKey {
-					heightRange.IncludeLowerBound = true
-					heightRange.LowerBound = conditionArg(c)
-				}
-
-			case syntax.TLt:
-				r.UpperBound = conditionArg(c)
-				if heightKey {
-					heightRange.UpperBound = conditionArg(c)
-				}
-
-			case syntax.TLeq:
-				r.IncludeUpperBound = true
-				r.UpperBound = conditionArg(c)
-				if heightKey {
-					heightRange.IncludeUpperBound = true
-					heightRange.UpperBound = conditionArg(c)
-				}
+			arg := conditionArg(c)
+			r.applyBound(c.Op, arg)
+			if heightKey {
+				heightRange.applyBound(c.Op, arg)
 			}
 
 			queryRange[c.Tag] = r
@@ -142,6 +121,54 @@ func LookForRangesWithHeight(conditions []syntax.Condition) (queryRange QueryRan
 	}
 
 	return queryRange, indexes, heightRange
+}
+
+// applyBound narrows qr with the bound given by the range operator op and its
+// argument arg. A bound is only replaced if the new one is at least as tight;
+// for equal values, an exclusive bound is tighter than an inclusive one.
+// Bounds that cannot be compared (e.g. of different types) are replaced.
+func (qr *QueryRange) applyBound(op syntax.Token, arg any) {
+	switch op {
+	case syntax.TGt, syntax.TGeq:
+		include := op == syntax.TGeq
+		if qr.LowerBound != nil {
+			if cmp, ok := compareBounds(arg, qr.LowerBound); ok {
+				if cmp < 0 || (cmp == 0 && (include || !qr.IncludeLowerBound)) {
+					return
+				}
+			}
+		}
+		qr.LowerBound = arg
+		qr.IncludeLowerBound = include
+
+	case syntax.TLt, syntax.TLeq:
+		include := op == syntax.TLeq
+		if qr.UpperBound != nil {
+			if cmp, ok := compareBounds(arg, qr.UpperBound); ok {
+				if cmp > 0 || (cmp == 0 && (include || !qr.IncludeUpperBound)) {
+					return
+				}
+			}
+		}
+		qr.UpperBound = arg
+		qr.IncludeUpperBound = include
+	}
+}
+
+// compareBounds compares two range bounds of the same type. It returns false
+// if the bounds are not comparable.
+func compareBounds(a, b any) (int, bool) {
+	switch x := a.(type) {
+	case *big.Float:
+		if y, ok := b.(*big.Float); ok && x != nil && y != nil {
+			return x.Cmp(y), true
+		}
+	case time.Time:
+		if y, ok := b.(time.Time); ok {
+			return x.Compare(y), true
+		}
+	}
+	return 0, false
 }
 
 // Deprecated: This function is not used anymore and will be replaced with LookForRangesWithHeight

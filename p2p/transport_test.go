@@ -649,6 +649,17 @@ func TestTransportAddChannel(t *testing.T) {
 	}
 }
 
+func TestTransportMultiplexCloseTwice(t *testing.T) {
+	mt := testSetupMultiplexTransport(t)
+
+	if err := mt.Close(); err != nil {
+		t.Fatalf("first close errored: %v", err)
+	}
+	if err := mt.Close(); err != nil {
+		t.Fatalf("second close errored: %v", err)
+	}
+}
+
 // create listener
 func testSetupMultiplexTransport(t *testing.T) *MultiplexTransport {
 	var (

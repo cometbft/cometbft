@@ -297,6 +297,28 @@ func MedianTime(commit *types.Commit, validators *types.ValidatorSet) (time.Time
 	return cmttime.WeightedMedian(weightedTimes, totalVotingPower), nil
 }
 
+// MedianTimeLegacy computes the median time with the pre-fix rule: only commit votes count, as in
+// MedianTime, but the crossing is inclusive. Blocks proposed by unpatched nodes carry this time.
+func MedianTimeLegacy(commit *types.Commit, validators *types.ValidatorSet) (time.Time, error) {
+	weightedTimes := make([]*cmttime.WeightedTime, len(commit.Signatures))
+	totalVotingPower := int64(0)
+
+	for i, commitSig := range commit.Signatures {
+		if commitSig.BlockIDFlag != types.BlockIDFlagCommit {
+			continue
+		}
+		_, validator := validators.GetByAddress(commitSig.ValidatorAddress)
+		if validator == nil {
+			return time.Time{}, fmt.Errorf("commit validator not found in validator set: %X",
+				commitSig.ValidatorAddress)
+		}
+		totalVotingPower += validator.VotingPower
+		weightedTimes[i] = cmttime.NewWeightedTime(commitSig.Timestamp, validator.VotingPower)
+	}
+
+	return cmttime.WeightedMedianLegacy(weightedTimes, totalVotingPower), nil
+}
+
 //------------------------------------------------------------------------
 // Genesis
 

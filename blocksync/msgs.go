@@ -9,6 +9,8 @@ import (
 	"github.com/cometbft/cometbft/types"
 )
 
+const reasonNegativeHeight = "negative height"
+
 const (
 	// NOTE: keep up to date with bcproto.BlockResponse
 	BlockResponseMessagePrefixSize   = 4
@@ -27,7 +29,7 @@ func ValidateMsg(pb proto.Message) error {
 	switch msg := pb.(type) {
 	case *bcproto.BlockRequest:
 		if msg.Height < 0 {
-			return ErrInvalidHeight{Height: msg.Height, Reason: "negative height"}
+			return ErrInvalidHeight{Height: msg.Height, Reason: reasonNegativeHeight}
 		}
 	case *bcproto.BlockResponse:
 		// Avoid double-calling `types.BlockFromProto` for performance reasons.
@@ -36,7 +38,7 @@ func ValidateMsg(pb proto.Message) error {
 		return nil
 	case *bcproto.NoBlockResponse:
 		if msg.Height < 0 {
-			return ErrInvalidHeight{Height: msg.Height, Reason: "negative height"}
+			return ErrInvalidHeight{Height: msg.Height, Reason: reasonNegativeHeight}
 		}
 	case *bcproto.StatusRequest:
 		return nil
@@ -45,7 +47,7 @@ func ValidateMsg(pb proto.Message) error {
 			return ErrInvalidBase{Base: msg.Base, Reason: "negative base"}
 		}
 		if msg.Height < 0 {
-			return ErrInvalidHeight{Height: msg.Height, Reason: "negative height"}
+			return ErrInvalidHeight{Height: msg.Height, Reason: reasonNegativeHeight}
 		}
 		if msg.Base > msg.Height {
 			return ErrInvalidHeight{Height: msg.Height, Reason: fmt.Sprintf("base %v cannot be greater than height", msg.Base)}

@@ -20,6 +20,9 @@
   ([\#6101](https://github.com/cometbft/cometbft/issues/6101))
 - `[rpc]` reject out-of-range `/genesis_chunked` indices that wrap to a negative int instead of panicking
   ([\#6070](https://github.com/cometbft/cometbft/pull/6070))
+- `[consensus]` fix startup handshake panicking when recovering from a crash
+  after saving the first block on chains configured with `InitialHeight > 1`
+  ([\#6174](https://github.com/cometbft/cometbft/pull/6174))
 - `[lp2p]` size the system-wide connection limit in custom limits mode from `max_peers` instead of `max_peer_streams`
   ([\#6074](https://github.com/cometbft/cometbft/pull/6074))
 - `[lp2p]` fix flaky MsgBytesFilter test by avoiding broadcast race
@@ -36,9 +39,6 @@
 - `[p2p]` fix `TestSwitchStopPeerForError` panicking on repeated runs
   with a duplicate Prometheus collector registration
   ([\#6132](https://github.com/cometbft/cometbft/pull/6132))
-- `[consensus]` fix startup handshake panicking when recovering from a crash
-  after saving the first block on chains configured with `InitialHeight > 1`
-  ([\#6174](https://github.com/cometbft/cometbft/pull/6174))
 
 ### IMPROVEMENTS
 

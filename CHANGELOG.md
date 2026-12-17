@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### BUG FIXES
+
+- `[state]` `LoadValidators` now rebuilds validator sets that are not stored by
+  replaying one proposer-priority increment per height, as consensus does,
+  instead of a single bulk increment that rescaled priorities only once. This
+  can change the proposer priorities returned for such heights, which now match
+  the ones the chain used
+  ([\#6226](https://github.com/cometbft/cometbft/pull/6226))
+
 ## v0.38.27
 
 *December 5, 2026*

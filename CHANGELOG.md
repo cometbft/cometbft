@@ -49,7 +49,7 @@
   instead of a single bulk increment that rescaled priorities only once. This
   can change the proposer priorities returned for such heights, which now match
   the ones the chain used
-  ([\#PENDING](https://github.com/cometbft/cometbft/pull/PENDING))
+  ([\#6226](https://github.com/cometbft/cometbft/pull/6226))
 - `[types/time]` require cumulative power strictly greater than half of the
   included power in `WeightedMedian`, so a validator with less than 1/3 of the
   power cannot set the median time of a minimum-quorum commit and halt the chain
@@ -72,7 +72,7 @@
 - `[rpc]` use fast validator loading in `/status`, which only reads this node's
   voting power, so it no longer replays proposer priorities from the last
   stored validator set on every call
-  ([\#PENDING](https://github.com/cometbft/cometbft/pull/PENDING))
+  ([\#6226](https://github.com/cometbft/cometbft/pull/6226))
 
 ### FEATURES
 

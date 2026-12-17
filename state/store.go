@@ -546,56 +546,6 @@ func (store dbStore) SaveFinalizeBlockResponse(height int64, resp *abci.Response
 // LoadValidators loads the ValidatorSet for a given height.
 // Returns ErrNoValSetForHeight if the validator set can't be found for this height.
 func (store dbStore) LoadValidators(height int64) (*types.ValidatorSet, error) {
-<<<<<<< HEAD
-=======
-	valInfo, lastStoredHeight, err := store.loadValidatorsAtHeight(height)
-	if err != nil {
-		return nil, err
-	}
-	vs, err := types.ValidatorSetFromProto(valInfo.ValidatorSet)
-	if err != nil {
-		return nil, err
-	}
-	if lastStoredHeight != height {
-		// Replay one increment per height, as updateState does on the live
-		// chain, so that rescaling and centering of priorities happen at every
-		// step rather than only once before all increments.
-		for h := lastStoredHeight; h < height; h++ {
-			vs.IncrementProposerPriority(1) // mutate
-		}
-	}
-	return vs, nil
-}
-
-// LoadValidatorsFast loads the ValidatorSet for a given height without
-// advancing proposer priorities forward from the most recent checkpoint.
-//
-// The returned ValidatorSet has correct addresses, public keys, and voting
-// powers; ProposerPriority fields reflect the last stored checkpoint, not the
-// requested height. Callers that need accurate proposer priority MUST use
-// LoadValidators instead.
-//
-// This method is intentionally not part of the Store interface — adding it
-// there would force every external Store implementation to provide it.
-// Callers should use the duck-typed helper in state/execution.go which falls
-// back to LoadValidators when the underlying store does not implement this
-// fast path.
-func (store dbStore) LoadValidatorsFast(height int64) (*types.ValidatorSet, error) {
-	valInfo, _, err := store.loadValidatorsAtHeight(height)
-	if err != nil {
-		return nil, err
-	}
-	return types.ValidatorSetFromProto(valInfo.ValidatorSet)
-}
-
-// loadValidatorsAtHeight returns the ValidatorsInfo whose ValidatorSet covers
-// height, together with the height at which that ValidatorSet was actually
-// stored. If the requested height has no stored ValidatorSet (i.e. unchanged
-// since the last checkpoint), the call falls back to the most recent stored
-// checkpoint and returns the difference via lastStoredHeight so callers can
-// decide whether to apply IncrementProposerPriority.
-func (store dbStore) loadValidatorsAtHeight(height int64) (*cmtstate.ValidatorsInfo, int64, error) {
->>>>>>> 5d4f358 (fix(state): replay proposer-priority increments per height in LoadValidators. (#6226))
 	valInfo, err := loadValidatorsInfo(store.db, height)
 	if err != nil {
 		return nil, ErrNoValSetForHeight{height}
@@ -617,7 +567,12 @@ func (store dbStore) loadValidatorsAtHeight(height int64) (*cmtstate.ValidatorsI
 			return nil, err
 		}
 
-		vs.IncrementProposerPriority(cmtmath.SafeConvertInt32(height - lastStoredHeight)) // mutate
+		// Replay one increment per height, as updateState does on the live
+		// chain, so that rescaling and centering of priorities happen at every
+		// step rather than only once before all increments.
+		for h := lastStoredHeight; h < height; h++ {
+			vs.IncrementProposerPriority(1) // mutate
+		}
 		vi2, err := vs.ToProto()
 		if err != nil {
 			return nil, err

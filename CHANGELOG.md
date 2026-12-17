@@ -10,6 +10,8 @@
 
 ### BUG FIXES
 
+- `[rpc]` reject negative WebSocket subscription output capacity before subscribing
+  ([\#6200](https://github.com/cometbft/cometbft/pull/6200))
 - `[abci/server]` close the responses channel when a socket connection ends so its `handleResponses` goroutine exits instead of leaking
   ([\#6111](https://github.com/cometbft/cometbft/pull/6111))
 - `[abci/types]` support `ml_dsa_65` and `secp256k1eth` keys in `UpdateValidator` instead of panicking with "key type not supported"

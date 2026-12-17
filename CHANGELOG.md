@@ -69,6 +69,10 @@
 - `[state]` use fast validator loading for `BlockExecutor` commit-info paths,
   avoiding unnecessary proposer-priority reconstruction on cache misses
   ([\#6039](https://github.com/cometbft/cometbft/pull/6039))
+- `[rpc]` use fast validator loading in `/status`, which only reads this node's
+  voting power, so it no longer replays proposer priorities from the last
+  stored validator set on every call
+  ([\#PENDING](https://github.com/cometbft/cometbft/pull/PENDING))
 
 ### FEATURES
 

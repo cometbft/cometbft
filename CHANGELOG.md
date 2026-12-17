@@ -16,6 +16,9 @@
   ([\#6207](https://github.com/cometbft/cometbft/pull/6207))
 - `[cmd]` reject negative `--v` and `--n` counts in `cometbft testnet` with an error instead of panicking
   ([\#6139](https://github.com/cometbft/cometbft/pull/6139))
+- `[consensus]` fix startup handshake panicking when recovering from a crash
+  after saving the first block on chains configured with `InitialHeight > 1`
+  ([\#6174](https://github.com/cometbft/cometbft/pull/6174))
 - `[crypto/encoding]` encode bls12381 keys that a decoder returned, which are pointers, instead of rejecting them as unsupported
 - `[libs/autofile]` unregister the SIGHUP handler in `AutoFile.Close` so a later SIGHUP no longer panics the process with "send on closed channel"
   ([\#6067](https://github.com/cometbft/cometbft/pull/6067))

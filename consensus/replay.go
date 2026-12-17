@@ -370,6 +370,14 @@ func (h *Handshaker) ReplayBlocksWithContext(
 		}
 	}
 
+	// Before the first block is committed to state, LastBlockHeight is 0 even
+	// when genesis sets InitialHeight > 1, so the next expected block is
+	// InitialHeight rather than 1.
+	nextStateBlockHeight := stateBlockHeight + 1
+	if stateBlockHeight == 0 && state.InitialHeight > 1 {
+		nextStateBlockHeight = state.InitialHeight
+	}
+
 	// First handle edge cases and constraints on the storeBlockHeight and storeBlockBase.
 	switch {
 	case storeBlockHeight == 0:
@@ -378,6 +386,10 @@ func (h *Handshaker) ReplayBlocksWithContext(
 
 	case appBlockHeight == 0 && state.InitialHeight < storeBlockBase:
 		// the app has no state, and the block store is truncated above the initial height
+		return appHash, sm.ErrAppBlockHeightTooLow{AppHeight: appBlockHeight, StoreBase: storeBlockBase}
+
+	case appBlockHeight > 0 && appBlockHeight < state.InitialHeight:
+		// the app claims a non-zero height below InitialHeight, which cannot exist
 		return appHash, sm.ErrAppBlockHeightTooLow{AppHeight: appBlockHeight, StoreBase: storeBlockBase}
 
 	case appBlockHeight > 0 && appBlockHeight < storeBlockBase-1:
@@ -392,9 +404,13 @@ func (h *Handshaker) ReplayBlocksWithContext(
 		// the state should never be ahead of the store (this is under CometBFT's control)
 		panic(fmt.Sprintf("StateBlockHeight (%d) > StoreBlockHeight (%d)", stateBlockHeight, storeBlockHeight))
 
-	case storeBlockHeight > stateBlockHeight+1:
+	case stateBlockHeight == 0 && storeBlockHeight < nextStateBlockHeight:
+		// store has blocks below InitialHeight before any block has been committed to state
+		panic(fmt.Sprintf("StoreBlockHeight (%d) < InitialHeight (%d)", storeBlockHeight, nextStateBlockHeight))
+
+	case storeBlockHeight > nextStateBlockHeight:
 		// store should be at most one ahead of the state (this is under CometBFT's control)
-		panic(fmt.Sprintf("StoreBlockHeight (%d) > StateBlockHeight + 1 (%d)", storeBlockHeight, stateBlockHeight+1))
+		panic(fmt.Sprintf("StoreBlockHeight (%d) > NextStateBlockHeight (%d)", storeBlockHeight, nextStateBlockHeight))
 	}
 
 	var err error
@@ -413,7 +429,7 @@ func (h *Handshaker) ReplayBlocksWithContext(
 			return appHash, nil
 		}
 
-	case stateBlockHeight + 1:
+	case nextStateBlockHeight:
 		// We saved the block in the store but haven't updated the state,
 		// so we'll need to replay a block using the WAL.
 		switch {

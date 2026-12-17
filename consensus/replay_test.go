@@ -33,6 +33,7 @@ import (
 	"github.com/cometbft/cometbft/proxy"
 	sm "github.com/cometbft/cometbft/state"
 	smmocks "github.com/cometbft/cometbft/state/mocks"
+	"github.com/cometbft/cometbft/store"
 	"github.com/cometbft/cometbft/types"
 )
 
@@ -1362,4 +1363,217 @@ func TestHandshakeUpdatesValidators(t *testing.T) {
 	expectValAddr := val.Address
 	assert.NotEqual(t, oldValAddr, newValAddr)
 	assert.Equal(t, newValAddr, expectValAddr)
+}
+
+func TestHandshakeCrashOnFirstBlockWithInitialHeight(t *testing.T) {
+	const initialHeight int64 = 7
+
+	makeFirstBlock := func(t *testing.T, state sm.State, privVal types.PrivValidator) (*types.Block, *types.PartSet, *types.Commit) {
+		t.Helper()
+		txs := types.Txs{[]byte("k1=v1"), []byte("k2=v2")}
+		block, err := state.MakeBlock(initialHeight, txs, &types.Commit{}, nil, state.Validators.Proposer.Address)
+		require.NoError(t, err)
+		parts, err := block.MakePartSet(types.BlockPartSizeBytes)
+		require.NoError(t, err)
+		blockID := types.BlockID{Hash: block.Hash(), PartSetHeader: parts.Header()}
+		commit, err := test.MakeCommit(blockID, initialHeight, 0, state.Validators, []types.PrivValidator{privVal}, state.ChainID, block.Time)
+		require.NoError(t, err)
+		return block, parts, commit
+	}
+
+	setupInitialHeight := func(t *testing.T) (*cfg.Config, *types.GenesisDoc, sm.State, types.PrivValidator) {
+		t.Helper()
+		testCfg := ResetConfig("handshake_initial_height_")
+		t.Cleanup(func() { _ = os.RemoveAll(testCfg.RootDir) })
+
+		genDoc, err := sm.MakeGenesisDocFromFile(testCfg.GenesisFile())
+		require.NoError(t, err)
+		genDoc.InitialHeight = initialHeight
+		require.NoError(t, genDoc.SaveAs(testCfg.GenesisFile()))
+
+		state, err := sm.MakeGenesisState(genDoc)
+		require.NoError(t, err)
+		state.Version.Consensus.App = kvstore.AppVersion
+		require.Equal(t, int64(0), state.LastBlockHeight)
+		require.Equal(t, initialHeight, state.InitialHeight)
+
+		privVal := privval.LoadFilePV(testCfg.PrivValidatorKeyFile(), testCfg.PrivValidatorStateFile())
+		return testCfg, genDoc, state, privVal
+	}
+
+	t.Run("crash_before_app_commit_and_state_save", func(t *testing.T) {
+		_, genDoc, genesisState, privVal := setupInitialHeight(t)
+
+		// Run an initial empty-store handshake on the reference app to produce the
+		// exact post-InitChain genesis state (AppHash, LastResultsHash, validators).
+		refApp := kvstore.NewInMemoryApplication()
+		refProxy := proxy.NewAppConns(proxy.NewLocalClientCreator(refApp), proxy.NopMetrics())
+		require.NoError(t, refProxy.Start())
+		t.Cleanup(func() { _ = refProxy.Stop() })
+		refStateStore := sm.NewStore(dbm.NewMemDB(), sm.StoreOptions{DiscardABCIResponses: false})
+		refBlockStore := store.NewBlockStore(dbm.NewMemDB())
+		require.NoError(t, NewHandshaker(refStateStore, genesisState.Copy(), refBlockStore, genDoc).Handshake(refProxy))
+		refState, err := refStateStore.Load()
+		require.NoError(t, err)
+		block, parts, commit := makeFirstBlock(t, refState, privVal)
+		refBlockStore.SaveBlock(block, parts, commit)
+		refState = applyBlock(t, refStateStore, emptyMempool{}, sm.EmptyEvidencePool{}, refState, block, refProxy, refBlockStore)
+		expectedAppHash := refState.AppHash
+
+		// Simulate crash after SaveBlock(initialHeight) and before app commit & state save.
+		blockStore := store.NewBlockStore(dbm.NewMemDB())
+		blockStore.SaveBlock(block, parts, commit)
+		require.Equal(t, initialHeight, blockStore.Base())
+		require.Equal(t, initialHeight, blockStore.Height())
+
+		stateStore := sm.NewStore(dbm.NewMemDB(), sm.StoreOptions{DiscardABCIResponses: false})
+		require.NoError(t, stateStore.Save(genesisState))
+
+		freshApp := kvstore.NewInMemoryApplication()
+		proxyApp := proxy.NewAppConns(proxy.NewLocalClientCreator(freshApp), proxy.NopMetrics())
+		require.NoError(t, proxyApp.Start())
+		t.Cleanup(func() { _ = proxyApp.Stop() })
+
+		h := NewHandshaker(stateStore, genesisState.Copy(), blockStore, genDoc)
+		require.NoError(t, h.Handshake(proxyApp))
+		require.Equal(t, 1, h.NBlocks())
+
+		loadedState, err := stateStore.Load()
+		require.NoError(t, err)
+		require.Equal(t, initialHeight, loadedState.LastBlockHeight)
+		require.Equal(t, expectedAppHash, loadedState.AppHash)
+
+		info, err := proxyApp.Query().Info(context.Background(), proxy.RequestInfo)
+		require.NoError(t, err)
+		require.Equal(t, initialHeight, info.LastBlockHeight)
+		require.Equal(t, expectedAppHash, info.LastBlockAppHash)
+	})
+
+	t.Run("crash_after_app_commit_before_state_save", func(t *testing.T) {
+		_, genDoc, genesisState, privVal := setupInitialHeight(t)
+
+		// Run an initial empty-store handshake so on-disk genesis state has the
+		// exact post-InitChain AppHash, LastResultsHash, and validator set.
+		app := kvstore.NewInMemoryApplication()
+		proxyApp := proxy.NewAppConns(proxy.NewLocalClientCreator(app), proxy.NopMetrics())
+		require.NoError(t, proxyApp.Start())
+		t.Cleanup(func() { _ = proxyApp.Stop() })
+
+		stateStore := sm.NewStore(dbm.NewMemDB(), sm.StoreOptions{DiscardABCIResponses: false})
+		emptyStore := store.NewBlockStore(dbm.NewMemDB())
+		require.NoError(t, NewHandshaker(stateStore, genesisState.Copy(), emptyStore, genDoc).Handshake(proxyApp))
+		initState, err := stateStore.Load()
+		require.NoError(t, err)
+
+		block, parts, commit := makeFirstBlock(t, initState, privVal)
+		blockStore := store.NewBlockStore(dbm.NewMemDB())
+		blockStore.SaveBlock(block, parts, commit)
+
+		dummyStateStore := &smmocks.Store{}
+		dummyStateStore.On("Save", mock.Anything).Return(nil)
+		dummyStateStore.On("SaveFinalizeBlockResponse", initialHeight, mock.MatchedBy(func(resp *abci.ResponseFinalizeBlock) bool {
+			require.NoError(t, stateStore.SaveFinalizeBlockResponse(initialHeight, resp))
+			return true
+		})).Return(nil)
+		postState := applyBlock(t, dummyStateStore, emptyMempool{}, sm.EmptyEvidencePool{}, initState, block, proxyApp, blockStore)
+
+		// Restart handshake with app at height 7, blockStore at height 7, state at height 0.
+		h := NewHandshaker(stateStore, initState.Copy(), blockStore, genDoc)
+		require.NoError(t, h.Handshake(proxyApp))
+		require.Equal(t, 1, h.NBlocks())
+
+		loadedState, err := stateStore.Load()
+		require.NoError(t, err)
+		require.Equal(t, initialHeight, loadedState.LastBlockHeight)
+		require.Equal(t, postState.AppHash, loadedState.AppHash)
+	})
+
+	t.Run("rejects_app_height_below_initial_height", func(t *testing.T) {
+		_, genDoc, genesisState, privVal := setupInitialHeight(t)
+		block, parts, commit := makeFirstBlock(t, genesisState, privVal)
+
+		blockStore := store.NewBlockStore(dbm.NewMemDB())
+		blockStore.SaveBlock(block, parts, commit)
+
+		stateStore := sm.NewStore(dbm.NewMemDB(), sm.StoreOptions{DiscardABCIResponses: false})
+		require.NoError(t, stateStore.Save(genesisState))
+
+		// App reports InitialHeight-1 (6) while store starts at InitialHeight (7) and state is at 0.
+		app := &mocks.Application{}
+		app.On("Info", mock.Anything, mock.Anything).Return(&abci.ResponseInfo{
+			LastBlockHeight: initialHeight - 1,
+		}, nil)
+		proxyApp := proxy.NewAppConns(proxy.NewLocalClientCreator(app), proxy.NopMetrics())
+		require.NoError(t, proxyApp.Start())
+		t.Cleanup(func() { _ = proxyApp.Stop() })
+
+		h := NewHandshaker(stateStore, genesisState.Copy(), blockStore, genDoc)
+		err := h.Handshake(proxyApp)
+		require.Error(t, err)
+		require.ErrorContains(t, err, sm.ErrAppBlockHeightTooLow{
+			AppHeight: initialHeight - 1,
+			StoreBase: initialHeight,
+		}.Error())
+	})
+
+	t.Run("panics_when_store_two_blocks_ahead_of_initial_state", func(t *testing.T) {
+		_, genDoc, genesisState, privVal := setupInitialHeight(t)
+		block1, parts1, commit1 := makeFirstBlock(t, genesisState, privVal)
+
+		// Save block at InitialHeight and InitialHeight+1 while state stays at 0.
+		blockStore := store.NewBlockStore(dbm.NewMemDB())
+		blockStore.SaveBlock(block1, parts1, commit1)
+
+		s2 := genesisState.Copy()
+		s2.LastBlockHeight = initialHeight
+		s2.LastBlockID = types.BlockID{Hash: block1.Hash(), PartSetHeader: parts1.Header()}
+		s2.LastValidators = s2.Validators.Copy()
+		block2, err := s2.MakeBlock(initialHeight+1, nil, commit1, nil, s2.Validators.Proposer.Address)
+		require.NoError(t, err)
+		parts2, err := block2.MakePartSet(types.BlockPartSizeBytes)
+		require.NoError(t, err)
+		block2ID := types.BlockID{Hash: block2.Hash(), PartSetHeader: parts2.Header()}
+		commit2, err := test.MakeCommit(block2ID, initialHeight+1, 0, s2.Validators, []types.PrivValidator{privVal}, s2.ChainID, block2.Time)
+		require.NoError(t, err)
+		blockStore.SaveBlock(block2, parts2, commit2)
+
+		stateStore := sm.NewStore(dbm.NewMemDB(), sm.StoreOptions{DiscardABCIResponses: false})
+		require.NoError(t, stateStore.Save(genesisState))
+
+		proxyApp := proxy.NewAppConns(proxy.NewLocalClientCreator(kvstore.NewInMemoryApplication()), proxy.NopMetrics())
+		require.NoError(t, proxyApp.Start())
+		t.Cleanup(func() { _ = proxyApp.Stop() })
+
+		h := NewHandshaker(stateStore, genesisState.Copy(), blockStore, genDoc)
+		assert.PanicsWithValue(t, fmt.Sprintf("StoreBlockHeight (%d) > NextStateBlockHeight (%d)", initialHeight+1, initialHeight), func() {
+			_ = h.Handshake(proxyApp)
+		})
+	})
+
+	t.Run("panics_when_store_below_initial_height", func(t *testing.T) {
+		_, genDoc, genesisState, privVal := setupInitialHeight(t)
+		// Save a block at height 5 (< InitialHeight 7) while state stays at 0.
+		block, err := genesisState.MakeBlock(5, nil, &types.Commit{}, nil, genesisState.Validators.Proposer.Address)
+		require.NoError(t, err)
+		parts, err := block.MakePartSet(types.BlockPartSizeBytes)
+		require.NoError(t, err)
+		blockID := types.BlockID{Hash: block.Hash(), PartSetHeader: parts.Header()}
+		commit, err := test.MakeCommit(blockID, 5, 0, genesisState.Validators, []types.PrivValidator{privVal}, genesisState.ChainID, block.Time)
+		require.NoError(t, err)
+
+		blockStore := store.NewBlockStore(dbm.NewMemDB())
+		blockStore.SaveBlock(block, parts, commit)
+
+		stateStore := sm.NewStore(dbm.NewMemDB(), sm.StoreOptions{DiscardABCIResponses: false})
+		require.NoError(t, stateStore.Save(genesisState))
+
+		proxyApp := proxy.NewAppConns(proxy.NewLocalClientCreator(kvstore.NewInMemoryApplication()), proxy.NopMetrics())
+		require.NoError(t, proxyApp.Start())
+		t.Cleanup(func() { _ = proxyApp.Stop() })
+
+		h := NewHandshaker(stateStore, genesisState.Copy(), blockStore, genDoc)
+		assert.PanicsWithValue(t, fmt.Sprintf("StoreBlockHeight (5) < InitialHeight (%d)", initialHeight), func() {
+			_ = h.Handshake(proxyApp)
+		})
+	})
 }

@@ -8,6 +8,49 @@
 
 ### BUG FIXES
 
+<<<<<<< HEAD
+=======
+- `[abci/server]` close the responses channel when a socket connection ends so its `handleResponses` goroutine exits instead of leaking
+  ([\#6111](https://github.com/cometbft/cometbft/pull/6111))
+- `[abci/types]` support `ml_dsa_65` and `secp256k1eth` keys in `UpdateValidator` instead of panicking with "key type not supported"
+  ([\#6207](https://github.com/cometbft/cometbft/pull/6207))
+- `[cmd]` reject negative `--v` and `--n` counts in `cometbft testnet` with an error instead of panicking
+  ([\#6139](https://github.com/cometbft/cometbft/pull/6139))
+- `[crypto/encoding]` encode bls12381 keys that a decoder returned, which are pointers, instead of rejecting them as unsupported
+- `[libs/autofile]` unregister the SIGHUP handler in `AutoFile.Close` so a later SIGHUP no longer panics the process with "send on closed channel"
+  ([\#6067](https://github.com/cometbft/cometbft/pull/6067))
+- `[p2p]` fix a node evicting a connected peer from its peer set, and then redialing it without
+  pause, after two connections to that peer raced to be added; `PeerSet.Remove` now removes only
+  the peer it is given
+  ([\#6101](https://github.com/cometbft/cometbft/issues/6101))
+- `[p2p]` make `MultiplexTransport.Close` idempotent so a second call no longer panics with "close of closed channel"
+  ([\#6203](https://github.com/cometbft/cometbft/pull/6203))
+- `[rpc]` reject out-of-range `/genesis_chunked` indices that wrap to a negative int instead of panicking
+  ([\#6070](https://github.com/cometbft/cometbft/pull/6070))
+- `[lp2p]` size the system-wide connection limit in custom limits mode from `max_peers` instead of `max_peer_streams`
+  ([\#6074](https://github.com/cometbft/cometbft/pull/6074))
+- `[lp2p]` fix flaky MsgBytesFilter test by avoiding broadcast race
+  ([\#6053](https://github.com/cometbft/cometbft/pull/6053))
+- `[rpc]` release WebSocket response contexts after each subscription event,
+  preventing cancellation functions from accumulating for long-lived clients
+  ([\#6083](https://github.com/cometbft/cometbft/pull/6083))
+- `[spec]` fix the inductive invariant `spec/light-client/accountability`
+- `[state]` reject `/tx_search` and `/block_search` queries outright when
+  they compare `tx.height`/`block.height` against a non-numeric argument,
+  instead of silently dropping the condition and widening the results to
+  rows the query explicitly excludes
+  ([\#PENDING](https://github.com/cometbft/cometbft/pull/PENDING))
+- `[state]` keep the tightest bound when a `/tx_search` or `/block_search` query
+  has several range conditions on the same key (e.g. `a.b > 10 AND a.b > 3`),
+  instead of letting the last condition replace the earlier ones and widen the results
+  ([\#6177](https://github.com/cometbft/cometbft/pull/6177))
+- `[state]` `LoadValidators` now rebuilds validator sets that are not stored by
+  replaying one proposer-priority increment per height, as consensus does,
+  instead of a single bulk increment that rescaled priorities only once. This
+  can change the proposer priorities returned for such heights, which now match
+  the ones the chain used
+  ([\#6226](https://github.com/cometbft/cometbft/pull/6226))
+>>>>>>> 5d4f358 (fix(state): replay proposer-priority increments per height in LoadValidators. (#6226))
 - `[types/time]` require cumulative power strictly greater than half of the
   included power in `WeightedMedian`, so a validator with less than 1/3 of the
   power cannot set the median time of a minimum-quorum commit and halt the chain
@@ -20,7 +63,17 @@
 
 ## v0.38.26
 
+<<<<<<< HEAD
 *August 12, 2026*
+=======
+- `[state]` use fast validator loading for `BlockExecutor` commit-info paths,
+  avoiding unnecessary proposer-priority reconstruction on cache misses
+  ([\#6039](https://github.com/cometbft/cometbft/pull/6039))
+- `[rpc]` use fast validator loading in `/status`, which only reads this node's
+  voting power, so it no longer replays proposer priorities from the last
+  stored validator set on every call
+  ([\#6226](https://github.com/cometbft/cometbft/pull/6226))
+>>>>>>> 5d4f358 (fix(state): replay proposer-priority increments per height in LoadValidators. (#6226))
 
 ### FEATURES
 

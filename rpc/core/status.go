@@ -74,8 +74,28 @@ func (env *Environment) Status(*rpctypes.Context) (*ctypes.ResultStatus, error) 
 	return result, nil
 }
 
+// fastValidatorLoader is implemented by state stores that can return a
+// ValidatorSet without advancing proposer priorities from the last stored
+// checkpoint (see LoadValidatorsFast in state/store.go). It is not part of
+// sm.Store, so other Store implementations fall back to LoadValidators.
+type fastValidatorLoader interface {
+	LoadValidatorsFast(int64) (*types.ValidatorSet, error)
+}
+
+// validatorAtHeight returns this node's validator entry at height h, or nil.
+// Only the address and voting power are read, so proposer priorities are not
+// needed: when the store supports it, skip the per-height priority replay
+// that LoadValidators does for heights without a stored validator set.
 func (env *Environment) validatorAtHeight(h int64) *types.Validator {
-	valsWithH, err := env.StateStore.LoadValidators(h)
+	var (
+		valsWithH *types.ValidatorSet
+		err       error
+	)
+	if fast, ok := env.StateStore.(fastValidatorLoader); ok {
+		valsWithH, err = fast.LoadValidatorsFast(h)
+	} else {
+		valsWithH, err = env.StateStore.LoadValidators(h)
+	}
 	if err != nil {
 		return nil
 	}

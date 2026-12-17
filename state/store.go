@@ -564,7 +564,12 @@ func (store dbStore) LoadValidators(height int64) (*types.ValidatorSet, error) {
 		return nil, err
 	}
 	if lastStoredHeight != height {
-		vs.IncrementProposerPriority(cmtmath.SafeConvertInt32(height - lastStoredHeight)) // mutate
+		// Replay one increment per height, as updateState does on the live
+		// chain, so that rescaling and centering of priorities happen at every
+		// step rather than only once before all increments.
+		for h := lastStoredHeight; h < height; h++ {
+			vs.IncrementProposerPriority(1) // mutate
+		}
 	}
 	return vs, nil
 }

@@ -16,7 +16,7 @@ import (
 const (
 	EvidenceChannel = byte(0x38)
 
-	maxMsgSize = 1048576 // 1MB TODO make it configurable
+	minMsgSize = 1048576
 
 	// broadcast all uncommitted evidence this often. This sets when the reactor
 	// goes back to the start of the list and begins sending the evidence again.
@@ -52,11 +52,15 @@ func (evR *Reactor) SetLogger(l log.Logger) {
 // GetChannels implements Reactor.
 // It returns the list of channels for this reactor.
 func (evR *Reactor) GetChannels() []*p2p.ChannelDescriptor {
+	// Large ML-DSA light client attack proofs can exceed 1 MiB. Operators
+	// raising Evidence.MaxBytes also need to be able to gossip these proofs.
+	limit := evR.evpool.State().ConsensusParams.Evidence.MaxBytes
+	capacity := max(minMsgSize, min(limit, int64(types.MaxBlockSizeBytes)))
 	return []*p2p.ChannelDescriptor{
 		{
 			ID:                  EvidenceChannel,
 			Priority:            6,
-			RecvMessageCapacity: maxMsgSize,
+			RecvMessageCapacity: int(capacity),
 			MessageType:         &cmtproto.EvidenceList{},
 		},
 	}

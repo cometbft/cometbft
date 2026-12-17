@@ -3,6 +3,7 @@ package core
 import (
 	"time"
 
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	cmtbytes "github.com/cometbft/cometbft/libs/bytes"
 	"github.com/cometbft/cometbft/p2p"
 	ctypes "github.com/cometbft/cometbft/rpc/core/types"
@@ -50,6 +51,11 @@ func (env *Environment) Status(*rpctypes.Context) (*ctypes.ResultStatus, error) 
 	if val := env.validatorAtHeight(env.latestUncommittedHeight()); val != nil {
 		votingPower = val.VotingPower
 	}
+	// Legacy relayers query status for the latest height before fetching commits.
+	pubKey := env.PubKey
+	if key, ok := pubKey.(mldsa65.PairedPubKey); ok && key.LegacyEnabled(latestHeight) {
+		pubKey = key.Legacy()
+	}
 
 	catchingUp := env.ConsensusReactor.WaitSync()
 
@@ -68,7 +74,7 @@ func (env *Environment) Status(*rpctypes.Context) (*ctypes.ResultStatus, error) 
 		},
 		ValidatorInfo: ctypes.ValidatorInfo{
 			Address:     env.PubKey.Address(),
-			PubKey:      env.PubKey,
+			PubKey:      pubKey,
 			VotingPower: votingPower,
 		},
 	}, nil

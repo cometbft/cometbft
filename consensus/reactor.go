@@ -190,7 +190,7 @@ func (conR *Reactor) GetChannels() []*p2p.ChannelDescriptor {
 			Priority:            7,
 			SendQueueCapacity:   100,
 			RecvBufferCapacity:  100 * 100,
-			RecvMessageCapacity: maxMsgSize,
+			RecvMessageCapacity: types.MaxVoteMessageSize,
 			MessageType:         &cmtcons.Message{},
 		},
 		{

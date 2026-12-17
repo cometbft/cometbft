@@ -10,6 +10,7 @@ import (
 
 	"github.com/cometbft/cometbft/crypto"
 	"github.com/cometbft/cometbft/crypto/tmhash"
+	"github.com/cometbft/cometbft/libs/log"
 	cmtrand "github.com/cometbft/cometbft/libs/rand"
 	cryptoproto "github.com/cometbft/cometbft/proto/tendermint/crypto"
 	privvalproto "github.com/cometbft/cometbft/proto/tendermint/privval"
@@ -197,10 +198,32 @@ func TestSignerVote(t *testing.T) {
 	}
 }
 
+// A 1 MiB vote needs more time to cross an encrypted connection under load
+// than the 100 ms deadline used for the keep-alive tests.
+func newLargeVoteSigner(t *testing.T, tc dialerTestCase, chainID string, pv types.PrivValidator) *SignerClient {
+	t.Helper()
+	logger := log.TestingLogger()
+	listener := newSignerListenerEndpoint(logger, tc.addr, time.Second)
+	SignerListenerEndpointTimeoutReadWrite(time.Second)(listener)
+	client, err := NewSignerClient(listener, chainID)
+	require.NoError(t, err)
+	dialer := NewSignerDialerEndpoint(logger, tc.dialer)
+	server := NewSignerServer(dialer, chainID, pv)
+	require.NoError(t, server.Start())
+	t.Cleanup(func() {
+		assert.NoError(t, listener.Stop())
+		assert.NoError(t, server.Stop())
+	})
+	return client
+}
+
 // A precommit carrying a max-size vote extension (plus two signatures) far
 // exceeds the old 10 KiB remote signer message cap; it must round-trip.
 func TestSignerVoteMaxSizeExtension(t *testing.T) {
-	for _, tc := range getSignerTestCases(t) {
+	for _, tc := range getDialerTestCases(t) {
+		chainID := cmtrand.Str(12)
+		mockPV := types.NewMockPV()
+		client := newLargeVoteSigner(t, tc, chainID, mockPV)
 		ts := time.Now()
 		hash := cmtrand.Bytes(tmhash.Size)
 		valAddr := cmtrand.Bytes(crypto.AddressSize)
@@ -219,23 +242,13 @@ func TestSignerVoteMaxSizeExtension(t *testing.T) {
 		}
 		want, have := newVote(), newVote()
 
-		t.Cleanup(func() {
-			if err := tc.signerServer.Stop(); err != nil {
-				t.Error(err)
-			}
-		})
-		t.Cleanup(func() {
-			if err := tc.signerClient.Close(); err != nil {
-				t.Error(err)
-			}
-		})
-
 		wantpb, havepb := want.ToProto(), have.ToProto()
-		require.NoError(t, tc.mockPV.SignVote(tc.chainID, wantpb))
-		require.NoError(t, tc.signerClient.SignVote(tc.chainID, havepb))
+		require.NoError(t, mockPV.SignVote(chainID, wantpb))
+		require.NoError(t, client.SignVote(chainID, havepb))
 
 		assert.Equal(t, wantpb.Signature, havepb.Signature)
 		assert.Equal(t, wantpb.ExtensionSignature, havepb.ExtensionSignature)
+		assert.Empty(t, havepb.LegacySignature)
 	}
 }
 

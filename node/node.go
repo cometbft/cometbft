@@ -230,9 +230,10 @@ func BootstrapStateWithGenProvider(ctx context.Context, config *cfg.Config, dbPr
 		ctx,
 		genState.ChainID, genState.Version, genState.InitialHeight,
 		config.StateSync.RPCServers, light.TrustOptions{
-			Period: config.StateSync.TrustPeriod,
-			Height: config.StateSync.TrustHeight,
-			Hash:   config.StateSync.TrustHashBytes(),
+			Period:        config.StateSync.TrustPeriod,
+			Height:        config.StateSync.TrustHeight,
+			Hash:          config.StateSync.TrustHashBytes(),
+			RequirePaired: config.StateSync.RequirePaired || genState.Validators.IsPaired(),
 		}, logger.With("module", "light"))
 	if err != nil {
 		return fmt.Errorf("failed to set up light client state provider: %w", err)

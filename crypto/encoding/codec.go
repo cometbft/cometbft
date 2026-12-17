@@ -42,6 +42,7 @@ func init() {
 		json.RegisterType((*pc.PublicKey_Bls12381)(nil), "tendermint.crypto.PublicKey_Bls12381")
 	}
 	json.RegisterType((*pc.PublicKey_Mldsa65)(nil), "tendermint.crypto.PublicKey_Mldsa65")
+	json.RegisterType((*pc.PublicKey_Mldsa65Ed25519)(nil), "tendermint.crypto.PublicKey_Mldsa65Ed25519")
 	json.RegisterType((*pc.PublicKey_Secp256K1Eth)(nil), "tendermint.crypto.PublicKey_Secp256K1Eth")
 }
 
@@ -77,6 +78,8 @@ func PubKeyToProto(k crypto.PubKey) (pc.PublicKey, error) {
 				Mldsa65: k.Bytes(),
 			},
 		}
+	case mldsa65.PairedPubKey:
+		kp.Sum = &pc.PublicKey_Mldsa65Ed25519{Mldsa65Ed25519: k.Bytes()}
 	case secp256k1eth.PubKey:
 		kp = pc.PublicKey{
 			Sum: &pc.PublicKey_Secp256K1Eth{
@@ -130,6 +133,8 @@ func PubKeyFromProto(k pc.PublicKey) (crypto.PubKey, error) {
 			}
 		}
 		return mldsa65.NewPubKeyFromBytes(k.Mldsa65)
+	case *pc.PublicKey_Mldsa65Ed25519:
+		return PubKeyFromTypeAndBytes(mldsa65.PairedKeyType, k.Mldsa65Ed25519)
 	case *pc.PublicKey_Secp256K1Eth:
 		if len(k.Secp256K1Eth) != secp256k1eth.PubKeySize {
 			return nil, ErrInvalidKeyLen{
@@ -198,6 +203,11 @@ func PubKeyFromTypeAndBytes(pkType string, bytes []byte) (crypto.PubKey, error) 
 		}
 
 		return mldsa65.NewPubKeyFromBytes(bytes)
+	case mldsa65.PairedKeyType:
+		if len(bytes) != mldsa65.PairedPubKeySize {
+			return nil, ErrInvalidKeyLen{Key: pkType, Got: len(bytes), Want: mldsa65.PairedPubKeySize}
+		}
+		return mldsa65.NewPairedPubKeyFromBytes(bytes)
 	case secp256k1eth.KeyType:
 		if len(bytes) != secp256k1eth.PubKeySize {
 			return nil, ErrInvalidKeyLen{

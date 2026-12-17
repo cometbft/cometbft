@@ -138,7 +138,7 @@ func (blockExec *BlockExecutor) CreateProposalBlock(
 	evidence, evSize := blockExec.evpool.PendingEvidence(state.ConsensusParams.Evidence.MaxBytes)
 
 	// Fetch a limited amount of valid txs
-	maxDataBytes := types.MaxDataBytes(maxBytes, evSize, state.Validators.Size())
+	maxDataBytes := state.maxDataBytes(maxBytes, evSize)
 	maxReapBytes := maxDataBytes
 	if emptyMaxBytes {
 		maxReapBytes = -1
@@ -752,6 +752,10 @@ func updateState(
 		err := nValSet.UpdateWithChangeSet(validatorUpdates)
 		if err != nil {
 			return state, fmt.Errorf("changing validator set: %w", err)
+		}
+		if state.NextValidators.IsPaired() && !state.NextValidators.LegacyCommitEnabled(header.Height+1) &&
+			nValSet.LegacyCommitEnabled(header.Height+2) {
+			return state, fmt.Errorf("cannot re-enable legacy precommit signatures after their disable height")
 		}
 		// Change results from this height but only applies to the next next height.
 		lastHeightValsChanged = header.Height + 1 + 1

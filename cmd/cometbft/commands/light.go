@@ -62,6 +62,7 @@ var (
 	maxOpenConnections int
 
 	sequential     bool
+	requirePaired  bool
 	trustingPeriod time.Duration
 	trustedHeight  int64
 	trustedHash    []byte
@@ -92,6 +93,8 @@ func init() {
 	LightCmd.Flags().Int64Var(&trustedHeight, "height", 1, "Trusted header's height")
 	LightCmd.Flags().BytesHexVar(&trustedHash, "hash", []byte{}, "Trusted header's hash")
 	LightCmd.Flags().BoolVar(&verbose, "verbose", false, "Verbose output")
+	LightCmd.Flags().BoolVar(&requirePaired, "require-paired", false,
+		"require a paired ML-DSA-65 checkpoint and native PQ endpoints")
 	LightCmd.Flags().StringVar(&trustLevelStr, "trust-level", "1/3",
 		"trust level. Must be between 1/3 and 3/3",
 	)
@@ -178,9 +181,10 @@ func runProxy(_ *cobra.Command, args []string) error {
 			context.Background(),
 			chainID,
 			light.TrustOptions{
-				Period: trustingPeriod,
-				Height: trustedHeight,
-				Hash:   trustedHash,
+				Period:        trustingPeriod,
+				Height:        trustedHeight,
+				Hash:          trustedHash,
+				RequirePaired: requirePaired,
 			},
 			primaryAddr,
 			witnessesAddrs,
@@ -199,6 +203,16 @@ func runProxy(_ *cobra.Command, args []string) error {
 	}
 	if err != nil {
 		return err
+	}
+
+	if requirePaired {
+		block, err := c.TrustedLightBlock(0)
+		if err != nil {
+			return err
+		}
+		if !block.ValidatorSet.IsPaired() {
+			return errors.New("paired mode requires a paired trusted checkpoint")
+		}
 	}
 
 	cfg := rpcserver.DefaultConfig()

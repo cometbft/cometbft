@@ -186,6 +186,11 @@ func BootstrapStateWithGenProvider(ctx context.Context, config *cfg.Config, dbPr
 	blockStore, stateDB, err := initDBs(config, dbProvider)
 
 	defer func() {
+		// initDBs returns a nil blockStore when the blockstore itself failed to
+		// open, but a non-nil one when only the state DB failed.
+		if blockStore == nil {
+			return
+		}
 		if derr := blockStore.Close(); derr != nil {
 			logger.Error("Failed to close blockstore", "err", derr)
 			// Set the return value

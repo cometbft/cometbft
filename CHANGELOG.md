@@ -25,6 +25,9 @@
   ([\#6101](https://github.com/cometbft/cometbft/issues/6101))
 - `[p2p]` make `MultiplexTransport.Close` idempotent so a second call no longer panics with "close of closed channel"
   ([\#6203](https://github.com/cometbft/cometbft/pull/6203))
+- `[p2p/pex]` an address that leaves its last bucket is typed as new again, so a banned address that had been marked good is
+  reinstated and the address evicted from a full old bucket is demoted instead of being dropped
+  ([\#6110](https://github.com/cometbft/cometbft/pull/6110))
 - `[rpc]` reject out-of-range `/genesis_chunked` indices that wrap to a negative int instead of panicking
   ([\#6070](https://github.com/cometbft/cometbft/pull/6070))
 - `[lp2p]` size the system-wide connection limit in custom limits mode from `max_peers` instead of `max_peer_streams`

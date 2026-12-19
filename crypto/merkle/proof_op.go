@@ -59,6 +59,9 @@ func (poz ProofOperators) Verify(root []byte, keypath string, args [][]byte) (er
 			return
 		}
 	}
+	if len(args) == 0 {
+		return errors.New("proof did not return a root hash")
+	}
 	if !bytes.Equal(root, args[0]) {
 		return fmt.Errorf("calculated root hash is invalid: expected %X but got %X", root, args[0])
 	}

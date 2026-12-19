@@ -230,3 +230,21 @@ func TestVsa2022_100(t *testing.T) {
 
 	assert.NotNil(t, ProofOperators{op}.Verify(root, "/"+string(key), [][]byte{value}))
 }
+
+func TestProofOperatorsVerifyEmptyArgs(t *testing.T) {
+	t.Run("empty ProofOperators with nil args", func(t *testing.T) {
+		var popz ProofOperators
+		require.NotPanics(t, func() {
+			err := popz.Verify(bz("root"), "/key", nil)
+			assert.Error(t, err)
+		})
+	})
+
+	t.Run("VerifyAbsence with empty ProofOps", func(t *testing.T) {
+		prt := DefaultProofRuntime()
+		require.NotPanics(t, func() {
+			err := prt.VerifyAbsence(&cmtcrypto.ProofOps{}, bz("root"), "/key")
+			assert.Error(t, err)
+		})
+	})
+}

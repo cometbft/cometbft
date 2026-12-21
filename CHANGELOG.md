@@ -7,6 +7,7 @@
 - `[go]` Bump minimum Go version to 1.26.10 ([\#6114](https://github.com/cometbft/cometbft/pull/6114))
 - `[go]` Bump `github.com/libp2p/go-libp2p` to v0.52.0, `golang.org/x/crypto` to v0.61.0, `golang.org/x/net` to v0.65.0,
   `google.golang.org/grpc` to v1.85.1 and `github.com/pion/dtls/v3` to v3.1.16 ([\#6212](https://github.com/cometbft/cometbft/pull/6212))
+- `[go]` Bump `github.com/klauspost/compress` to v1.20.2 ([\#6218](https://github.com/cometbft/cometbft/pull/6218))
 
 ### BUG FIXES
 
@@ -40,6 +41,16 @@
   instead of silently dropping the condition and widening the results to
   rows the query explicitly excludes
   ([\#PENDING](https://github.com/cometbft/cometbft/pull/PENDING))
+- `[state]` keep the tightest bound when a `/tx_search` or `/block_search` query
+  has several range conditions on the same key (e.g. `a.b > 10 AND a.b > 3`),
+  instead of letting the last condition replace the earlier ones and widen the results
+  ([\#6177](https://github.com/cometbft/cometbft/pull/6177))
+- `[state]` `LoadValidators` now rebuilds validator sets that are not stored by
+  replaying one proposer-priority increment per height, as consensus does,
+  instead of a single bulk increment that rescaled priorities only once. This
+  can change the proposer priorities returned for such heights, which now match
+  the ones the chain used
+  ([\#6226](https://github.com/cometbft/cometbft/pull/6226))
 - `[types/time]` require cumulative power strictly greater than half of the
   included power in `WeightedMedian`, so a validator with less than 1/3 of the
   power cannot set the median time of a minimum-quorum commit and halt the chain
@@ -59,6 +70,10 @@
 - `[state]` use fast validator loading for `BlockExecutor` commit-info paths,
   avoiding unnecessary proposer-priority reconstruction on cache misses
   ([\#6039](https://github.com/cometbft/cometbft/pull/6039))
+- `[rpc]` use fast validator loading in `/status`, which only reads this node's
+  voting power, so it no longer replays proposer priorities from the last
+  stored validator set on every call
+  ([\#6226](https://github.com/cometbft/cometbft/pull/6226))
 
 ### FEATURES
 

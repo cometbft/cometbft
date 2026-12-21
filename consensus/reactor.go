@@ -1974,6 +1974,9 @@ func (m *VoteSetBitsMessage) ValidateBasic() error {
 	if m.Height < 0 {
 		return cmterrors.ErrNegativeField{Field: fieldHeight}
 	}
+	if m.Round < 0 {
+		return cmterrors.ErrNegativeField{Field: fieldRound}
+	}
 	if !types.IsVoteTypeValid(m.Type) {
 		return cmterrors.ErrInvalidField{Field: fieldType}
 	}

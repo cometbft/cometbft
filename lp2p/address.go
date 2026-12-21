@@ -124,31 +124,31 @@ func netAddressFromPeer(addrInfo peer.AddrInfo) (*p2p.NetAddress, error) {
 		return nil, fmt.Errorf("no addresses")
 	}
 
-	// addStr ~ "1.2.3.4:1234"
+	// addStr ~ "1.2.3.4:1234" or "[::1]:1234"
 	_, ipPort, err := manet.DialArgs(addrInfo.Addrs[0])
 	if err != nil {
 		return nil, err
 	}
 
-	parts := strings.Split(ipPort, ":")
-	if len(parts) != 2 {
+	host, portStr, err := net.SplitHostPort(ipPort)
+	if err != nil {
 		return nil, fmt.Errorf("invalid address %s", ipPort)
 	}
 
-	ip := net.ParseIP(parts[0])
+	ip := net.ParseIP(host)
 	if ip == nil {
 		// Not a literal IP — try resolving as a DNS hostname.
-		ips, err := net.LookupIP(parts[0])
+		ips, err := net.LookupIP(host)
 		if err != nil || len(ips) == 0 {
-			return nil, fmt.Errorf("unable to resolve address %s", parts[0])
+			return nil, fmt.Errorf("unable to resolve address %s", host)
 		}
 		// Prefer IPv4 over IPv6, matching standard dual-stack behavior (RFC 6724).
 		ip = preferIPv4(ips)
 	}
 
-	port, err := strconv.ParseUint(parts[1], 10, 16)
+	port, err := strconv.ParseUint(portStr, 10, 16)
 	if err != nil {
-		return nil, fmt.Errorf("invalid port %s", parts[1])
+		return nil, fmt.Errorf("invalid port %s", portStr)
 	}
 
 	return &p2p.NetAddress{

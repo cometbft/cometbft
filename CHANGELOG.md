@@ -15,6 +15,9 @@
   ([\#6111](https://github.com/cometbft/cometbft/pull/6111))
 - `[abci/types]` support `ml_dsa_65` and `secp256k1eth` keys in `UpdateValidator` instead of panicking with "key type not supported"
   ([\#6207](https://github.com/cometbft/cometbft/pull/6207))
+- `[blocksync]` keep block syncing after state sync until the node is caught up, instead of switching to consensus about 3 s later
+  without having synced a block, which made peers forward evidence the node could not verify and get disconnected
+  ([\#6236](https://github.com/cometbft/cometbft/pull/6236))
 - `[cmd]` reject negative `--v` and `--n` counts in `cometbft testnet` with an error instead of panicking
   ([\#6139](https://github.com/cometbft/cometbft/pull/6139))
 - `[crypto/encoding]` encode bls12381 keys that a decoder returned, which are pointers, instead of rejecting them as unsupported

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	bcproto "github.com/cometbft/cometbft/proto/tendermint/blocksync"
@@ -1014,6 +1015,24 @@ func TestEnableRecomputesMaxPeerHeight(t *testing.T) {
 
 	_ = r.Enable(sm.State{LastBlockHeight: 100})
 	require.Equal(t, int64(200), pool.MaxPeerHeight())
+}
+
+func TestEnableAfterStateSyncNotCaughtUpWithoutBlocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewReactor(false, false, sm.State{InitialHeight: 1}, nil, store.NewBlockStore(dbm.NewMemDB()), nil, 0, NopMetrics())
+		r.SetSwitch(p2p.NewSwitch(cfg.DefaultP2PConfig(), nil))
+		require.NoError(t, r.Start())
+		defer func() {
+			require.NoError(t, r.Stop())
+			time.Sleep(peerConnWait)
+		}()
+
+		r.pool.SetPeerRange("peer1", 1, 200)
+		require.NoError(t, r.Enable(sm.State{LastBlockHeight: 100, Validators: &types.ValidatorSet{}}))
+		time.Sleep(2 * peerConnWait)
+		require.True(t, r.pool.IsRunning())
+		require.False(t, r.pool.IsCaughtUp())
+	})
 }
 
 func TestPeerNotDisconnectedOnLateBlockResponseAfterConsensusSwitch(t *testing.T) {

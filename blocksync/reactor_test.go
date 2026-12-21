@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	bcproto "github.com/cometbft/cometbft/proto/tendermint/blocksync"
@@ -1016,25 +1017,22 @@ func TestEnableRecomputesMaxPeerHeight(t *testing.T) {
 	require.Equal(t, int64(200), pool.MaxPeerHeight())
 }
 
-// A node that state synced to height 100 must not switch to consensus before
-// it has block synced anything while a peer reports height 200.
 func TestEnableAfterStateSyncNotCaughtUpWithoutBlocks(t *testing.T) {
-	requestsCh := make(chan BlockRequest, 1000)
-	errorsCh := make(chan peerError, 1000)
-	pool := NewBlockPool(1, requestsCh, errorsCh, 30*time.Second)
-	require.NoError(t, pool.Start())
-	t.Cleanup(func() { _ = pool.Stop() })
+	synctest.Test(t, func(t *testing.T) {
+		r := NewReactor(false, false, sm.State{InitialHeight: 1}, nil, store.NewBlockStore(dbm.NewMemDB()), nil, 0, NopMetrics())
+		r.SetSwitch(p2p.NewSwitch(cfg.DefaultP2PConfig(), nil))
+		require.NoError(t, r.Start())
+		defer func() {
+			require.NoError(t, r.Stop())
+			time.Sleep(peerConnWait)
+		}()
 
-	r := &Reactor{pool: pool, enabled: &atomic.Bool{}}
-	r.Logger = log.TestingLogger()
-	_ = r.Enable(sm.State{LastBlockHeight: 100})
-	pool.SetPeerRange("peer1", 1, 200)
-
-	pool.mtx.Lock()
-	pool.startTime = time.Now().Add(-2 * peerConnWait)
-	pool.mtx.Unlock()
-
-	require.False(t, pool.IsCaughtUp())
+		r.pool.SetPeerRange("peer1", 1, 200)
+		require.NoError(t, r.Enable(sm.State{LastBlockHeight: 100, Validators: &types.ValidatorSet{}}))
+		time.Sleep(2 * peerConnWait)
+		require.True(t, r.pool.IsRunning())
+		require.False(t, r.pool.IsCaughtUp())
+	})
 }
 
 func TestPeerNotDisconnectedOnLateBlockResponseAfterConsensusSwitch(t *testing.T) {

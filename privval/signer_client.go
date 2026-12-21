@@ -13,6 +13,8 @@ import (
 	"github.com/cometbft/cometbft/types"
 )
 
+const fieldResponse = "response"
+
 // SignerClient implements PrivValidator.
 // Handles remote validator connections that provide signing services
 type SignerClient struct {
@@ -78,7 +80,7 @@ func (sc *SignerClient) GetPubKey() (crypto.PubKey, error) {
 
 	resp := response.GetPubKeyResponse()
 	if resp == nil {
-		return nil, cmterrors.ErrRequiredField{Field: "response"}
+		return nil, cmterrors.ErrRequiredField{Field: fieldResponse}
 	}
 	if resp.Error != nil {
 		return nil, &RemoteSignerError{Code: int(resp.Error.Code), Description: resp.Error.Description}
@@ -101,7 +103,7 @@ func (sc *SignerClient) SignVote(chainID string, vote *cmtproto.Vote) error {
 
 	resp := response.GetSignedVoteResponse()
 	if resp == nil {
-		return cmterrors.ErrRequiredField{Field: "response"}
+		return cmterrors.ErrRequiredField{Field: fieldResponse}
 	}
 	if resp.Error != nil {
 		return &RemoteSignerError{Code: int(resp.Error.Code), Description: resp.Error.Description}
@@ -123,7 +125,7 @@ func (sc *SignerClient) SignProposal(chainID string, proposal *cmtproto.Proposal
 
 	resp := response.GetSignedProposalResponse()
 	if resp == nil {
-		return cmterrors.ErrRequiredField{Field: "response"}
+		return cmterrors.ErrRequiredField{Field: fieldResponse}
 	}
 	if resp.Error != nil {
 		return &RemoteSignerError{Code: int(resp.Error.Code), Description: resp.Error.Description}

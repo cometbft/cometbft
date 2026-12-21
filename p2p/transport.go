@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"sync"
 	"time"
 
 	"golang.org/x/net/netutil"
@@ -141,8 +142,9 @@ type MultiplexTransport struct {
 	listener               net.Listener
 	maxIncomingConnections int // see MaxIncomingConnections
 
-	acceptc chan accept
-	closec  chan struct{}
+	acceptc   chan accept
+	closec    chan struct{}
+	closeOnce sync.Once
 
 	// Lookup table for duplicate ip and id checks.
 	conns       ConnSet
@@ -242,15 +244,19 @@ func (mt *MultiplexTransport) Dial(
 	return p, nil
 }
 
-// Close implements transportLifecycle.
+// Close implements transportLifecycle. It is safe to call more than once;
+// calls after the first return nil.
 func (mt *MultiplexTransport) Close() error {
-	close(mt.closec)
+	var err error
+	mt.closeOnce.Do(func() {
+		close(mt.closec)
 
-	if mt.listener != nil {
-		return mt.listener.Close()
-	}
+		if mt.listener != nil {
+			err = mt.listener.Close()
+		}
+	})
 
-	return nil
+	return err
 }
 
 // Listen implements transportLifecycle.

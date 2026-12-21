@@ -672,9 +672,11 @@ func TestAddBlockDoesNotDeadlockOnSendError(t *testing.T) {
 
 	select {
 	case <-heightDone:
-		<-errorsCh
+		pe := <-errorsCh
+		require.Equal(t, p2p.ID("B"), pe.peerID)
 	case <-time.After(500 * time.Millisecond):
-		<-errorsCh
+		pe := <-errorsCh
+		require.Equal(t, p2p.ID("B"), pe.peerID)
 		<-heightDone
 		t.Fatal("deadlock: AddBlock held pool.mtx while blocked in sendError")
 	}

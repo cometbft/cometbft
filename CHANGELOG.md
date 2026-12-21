@@ -51,6 +51,10 @@
   can change the proposer priorities returned for such heights, which now match
   the ones the chain used
   ([\#6226](https://github.com/cometbft/cometbft/pull/6226))
+- `[state]` size the commit reserve in `TxPreCheck` and `CreateProposalBlock` by the key type of each validator
+  that signs the commit, instead of reserving an ML-DSA-65 signature for every validator, so nodes of chains with
+  ed25519 validators no longer panic at startup with "Negative MaxDataBytesNoEvidence"
+  ([\#6197](https://github.com/cometbft/cometbft/pull/6197))
 - `[types/time]` require cumulative power strictly greater than half of the
   included power in `WeightedMedian`, so a validator with less than 1/3 of the
   power cannot set the median time of a minimum-quorum commit and halt the chain

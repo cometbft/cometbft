@@ -47,7 +47,7 @@ require (
 	golang.org/x/crypto/openpgp v0.1.0-deprecated
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
-	gonum.org/v1/gonum v0.17.0
+	gonum.org/v1/gonum v0.18.0
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 )

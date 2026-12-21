@@ -1016,6 +1016,27 @@ func TestEnableRecomputesMaxPeerHeight(t *testing.T) {
 	require.Equal(t, int64(200), pool.MaxPeerHeight())
 }
 
+// A node that state synced to height 100 must not switch to consensus before
+// it has block synced anything while a peer reports height 200.
+func TestEnableAfterStateSyncNotCaughtUpWithoutBlocks(t *testing.T) {
+	requestsCh := make(chan BlockRequest, 1000)
+	errorsCh := make(chan peerError, 1000)
+	pool := NewBlockPool(1, requestsCh, errorsCh, 30*time.Second)
+	require.NoError(t, pool.Start())
+	t.Cleanup(func() { _ = pool.Stop() })
+
+	r := &Reactor{pool: pool, enabled: &atomic.Bool{}}
+	r.Logger = log.TestingLogger()
+	_ = r.Enable(sm.State{LastBlockHeight: 100})
+	pool.SetPeerRange("peer1", 1, 200)
+
+	pool.mtx.Lock()
+	pool.startTime = time.Now().Add(-2 * peerConnWait)
+	pool.mtx.Unlock()
+
+	require.False(t, pool.IsCaughtUp())
+}
+
 func TestPeerNotDisconnectedOnLateBlockResponseAfterConsensusSwitch(t *testing.T) {
 	config = test.ResetTestRoot("blocksync_reactor_test")
 	defer os.RemoveAll(config.RootDir)

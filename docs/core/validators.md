@@ -29,6 +29,84 @@ There are two ways to become validator.
 2. The ABCI app responds to the FinalizeBlock message with changes to the
    existing validator set.
 
+## ML-DSA-65 consensus with legacy IBC clients
+
+The opt-in `ml_dsa_65_ed25519` key type keeps each validator's Ed25519
+address, voting power and position in the ordered set. ML-DSA-65 signs
+proposals, prevotes, precommits and vote extensions with the FIPS 204
+context `cometbft/consensus/v1`. Standalone `ml_dsa_65` keys retain their
+existing signature format.
+
+During the compatibility window every non-absent precommit, including a
+nil vote, also needs a 64-byte Ed25519 signature over the identical
+`VoteSignBytes`. The vote set counts its voting power once. FilePV records
+both signatures in one height, round and step decision. The remote signer
+returns both in the same signed vote. Duplicate-vote and light-client attack
+evidence use the primary consensus signatures.
+
+### Activation and retirement
+
+1. Upgrade full nodes and signers before the first paired validator update.
+   Allow `ml_dsa_65_ed25519` in `consensus_params.validator.pub_key_types`
+   before the application returns those updates. Existing chains that never
+   register paired keys keep their current consensus hashes.
+2. Each validator creates an ML-DSA key with `mldsa65.GenPrivKey()` and
+   pairs it with its existing Ed25519 key using
+   `mldsa65.NewPairedPrivKey(primary, legacy, legacyCommitDisableHeight)`.
+   Zero keeps legacy signatures enabled indefinitely. The paired public
+   key contains the 1,952-byte ML-DSA key, the 32-byte Ed25519 key and the
+   8-byte big-endian disable height, in that order.
+3. The application authenticates the registering validator, checks its
+   Ed25519 address and verifies the result of `key.ProofOfPossession(chainID)`
+   with `pairedPubKey.VerifyProofOfPossession(chainID, proof)`. This proof
+   binds the chain and the entire public key using a separate
+   `cometbft/registration/v1` context. Authorization and checking the amount
+   of ready voting power are application responsibilities.
+4. To activate at height H, return the complete change set in
+   `FinalizeBlock(H-2)` using `types.TM2PB.NewValidatorUpdate`. All members
+   of the resulting set must have distinct ML-DSA keys and agree on the
+   disable height. The application can also initialize a chain with a paired
+   set. Switch signers to the registered paired keys at H and preserve the
+   existing last-sign state. A signer using the wrong key or schedule will
+   produce unusable votes.
+5. Retire or upgrade legacy IBC clients before the disable height. Set the
+   height in the initial registration or schedule a coordinated update of
+   all paired keys and signers through application governance. Starting at
+   that height nodes reject legacy attachments, and both validator header
+   fields use the native roots for sets whose compatibility window has ended.
+   The Ed25519-derived addresses stay stable. A paired chain cannot revert
+   to an unpaired set or re-enable legacy signatures after retirement.
+
+Budget an additional 66 bytes per participating validator in a dual-signed
+commit. Size `block.max_bytes` for the largest commit plus evidence, header
+and data. Large light-client attack proofs can exceed the default 1 MiB
+`evidence.max_bytes`. Configure this limit before starting the reactors.
+Plan retention and counterparty transaction limits for full ML-DSA proofs.
+
+### Verifying the two views
+
+During compatibility, `/commit` and `/validators` serve the Ed25519 view
+without the new protobuf fields. Legacy clients retain their Ed25519 trust
+assumption. Limit exposure on these channels until they are migrated.
+
+Native clients fetch `/pq_commit` and `/pq_validators`. The same 14-field
+header authenticates both views. Starting one block before activation,
+`ConsensusHash` is the SHA-256 hash of the protobuf `HashedParams` containing
+the block byte and gas limits and the current and next full validator roots.
+The native signed header carries this preimage. Each root uses the ordinary
+`SimpleValidator` Merkle encoding with the complete key and voting power in
+the same index order as the legacy view. Older verifying RPC proxies cannot
+check `/consensus_params` during this period.
+
+Pin a checkpoint at or after activation using `cometbft light --require-paired`,
+`light.TrustOptions{RequirePaired: true}` with the trusted height, hash and
+period, or `require_paired = true` under `[statesync]`. The header hash alone
+cannot tell the two RPC views apart. A paired provider rejects a legacy
+projection. Adjacent verification checks both next-set commitments. Skipping
+verification requires more than the trusted fraction (one third by default)
+and more than two thirds of the new voting power. A rotated ML-DSA key
+does not count as an overlapping signer merely because its address is unchanged.
+
 ## Setting up a Validator
 
 When setting up a validator there are countless ways to configure your setup. This guide is aimed at showing one of them, the sentry node design. This design is mainly for DDoS prevention.

@@ -4,6 +4,7 @@ package tendermint.types;
 import "gogoproto/gogo.proto";
 import "google/protobuf/timestamp.proto";
 import "tendermint/crypto/proof.proto";
+import "tendermint/types/params.proto";
 import "tendermint/types/validator.proto";
 import "tendermint/version/types.proto";
 
@@ -107,6 +108,8 @@ message Vote {
   // consensus for the associated block.
   // Only valid for precommit messages.
   bytes extension_signature = 10;
+  // Optional Ed25519 signature over the same canonical precommit (including nil).
+  bytes legacy_signature = 11;
 }
 
 // Commit contains the evidence that a block was committed by a set of validators.
@@ -129,6 +132,7 @@ message CommitSig {
     (gogoproto.stdtime) = true
   ];
   bytes signature = 4;
+  bytes legacy_signature = 5;
 }
 
 message ExtendedCommit {
@@ -156,6 +160,7 @@ message ExtendedCommitSig {
   bytes extension = 5;
   // Vote extension signature
   bytes extension_signature = 6;
+  bytes legacy_signature = 7;
 }
 
 message Proposal {
@@ -177,6 +182,8 @@ message Proposal {
 message SignedHeader {
   Header header = 1;
   Commit commit = 2;
+  // ConsensusHash preimage, present only on the native paired view.
+  HashedParams hashed_params = 3;
 }
 
 message LightBlock {

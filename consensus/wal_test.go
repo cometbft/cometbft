@@ -14,7 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cometbft/cometbft/consensus/types"
+	"github.com/cometbft/cometbft/crypto/ed25519"
 	"github.com/cometbft/cometbft/crypto/merkle"
+	"github.com/cometbft/cometbft/internal/test"
 	"github.com/cometbft/cometbft/libs/autofile"
 	"github.com/cometbft/cometbft/libs/log"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
@@ -104,6 +106,30 @@ func TestWALEncoderDecoder(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, msg.Time.UTC(), decoded.Time)
 		assert.Equal(t, msg.Msg, decoded.Msg)
+	}
+}
+
+func TestPairedVoteMessageSize(t *testing.T) {
+	vote := &cmttypes.Vote{
+		Type: cmtproto.PrecommitType, Height: 1, BlockID: test.MakeBlockID(),
+		ValidatorAddress: make([]byte, 20), Timestamp: cmttime.Now(),
+		Signature:          make([]byte, cmttypes.MaxSignatureSize),
+		LegacySignature:    make([]byte, ed25519.SignatureSize),
+		Extension:          make([]byte, cmttypes.MaxVoteExtensionSize),
+		ExtensionSignature: make([]byte, cmttypes.MaxSignatureSize),
+	}
+	require.NoError(t, vote.ValidateBasic())
+	msg := &VoteMessage{Vote: vote}
+	var buf bytes.Buffer
+	err := NewWALEncoder(&buf).Encode(&TimedWALMessage{Time: vote.Timestamp, Msg: msgInfo{Msg: msg}})
+	require.NoError(t, err)
+	decoded, err := NewWALDecoder(&buf).Decode()
+	require.NoError(t, err)
+	require.Equal(t, msg, decoded.Msg.(msgInfo).Msg)
+	for _, ch := range (&Reactor{}).GetChannels() {
+		if ch.ID == VoteChannel {
+			require.Greater(t, ch.RecvMessageCapacity, vote.ToProto().Size())
+		}
 	}
 }
 

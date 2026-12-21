@@ -246,8 +246,16 @@ func (c *Client) ConsensusParams(ctx context.Context, height *int64) (*ctypes.Re
 		return nil, err
 	}
 
-	// Verify hash.
-	if cH, tH := res.ConsensusParams.Hash(), l.ConsensusHash; !bytes.Equal(cH, tH) {
+	// Use the authenticated validator commitments and the block limits returned
+	// by the RPC server. Never mutate the trusted block's preimage.
+	cH := res.ConsensusParams.Hash()
+	if l.HashedParams != nil {
+		hp := *l.HashedParams
+		hp.BlockMaxBytes = res.ConsensusParams.Block.MaxBytes
+		hp.BlockMaxGas = res.ConsensusParams.Block.MaxGas
+		cH = types.HashConsensusParams(&hp)
+	}
+	if tH := l.ConsensusHash; !bytes.Equal(cH, tH) {
 		return nil, fmt.Errorf("params hash %X does not match trusted hash %X",
 			cH, tH)
 	}
@@ -457,13 +465,32 @@ func (c *Client) HeaderByHash(ctx context.Context, hash cmtbytes.HexBytes) (*cty
 }
 
 func (c *Client) Commit(ctx context.Context, height *int64) (*ctypes.ResultCommit, error) {
-	// Update the light client if we're behind and retrieve the light block at the requested height
-	// or at the latest height if no height is provided.
 	l, err := c.updateLightClientIfNeededTo(ctx, height)
 	if err != nil {
 		return nil, err
 	}
+	sh := *l.SignedHeader
+	sh.HashedParams = nil
+	if l.ValidatorSet.IsPaired() {
+		// Light verification only checks primary signatures. Verify the
+		// attachments too before serving a legacy certificate.
+		if err := l.ValidatorSet.VerifyCommit(l.ChainID, l.Commit.BlockID, l.Height, l.Commit); err != nil {
+			return nil, err
+		}
+		sh.Commit = l.Commit.LegacyCommit()
+	}
+	return &ctypes.ResultCommit{SignedHeader: sh, CanonicalCommit: true}, nil
+}
 
+// PQCommit returns the native certificate and authenticated consensus parameters.
+func (c *Client) PQCommit(ctx context.Context, height *int64) (*ctypes.ResultCommit, error) {
+	l, err := c.updateLightClientIfNeededTo(ctx, height)
+	if err != nil {
+		return nil, err
+	}
+	if l.HashedParams == nil {
+		return nil, errors.New("no paired certificate in verified light block")
+	}
 	return &ctypes.ResultCommit{
 		SignedHeader:    *l.SignedHeader,
 		CanonicalCommit: true,
@@ -518,6 +545,17 @@ func (c *Client) Validators(
 	height *int64,
 	pagePtr, perPagePtr *int,
 ) (*ctypes.ResultValidators, error) {
+	return c.validators(ctx, height, pagePtr, perPagePtr, false)
+}
+
+// PQValidators returns the native keys in the same order as Validators.
+func (c *Client) PQValidators(ctx context.Context, height *int64, page, perPage *int) (*ctypes.ResultValidators, error) {
+	return c.validators(ctx, height, page, perPage, true)
+}
+
+func (c *Client) validators(
+	ctx context.Context, height *int64, pagePtr, perPagePtr *int, native bool,
+) (*ctypes.ResultValidators, error) {
 	// Update the light client if we're behind and retrieve the light block at the
 	// requested height or at the latest height if no height is provided.
 	l, err := c.updateLightClientIfNeededTo(ctx, height)
@@ -525,6 +563,9 @@ func (c *Client) Validators(
 		return nil, err
 	}
 
+	if native && l.HashedParams == nil {
+		return nil, errors.New("no paired certificate in verified light block")
+	}
 	totalCount := len(l.ValidatorSet.Validators)
 	perPage := validatePerPage(perPagePtr)
 	page, err := validatePage(pagePtr, perPage, totalCount)
@@ -534,6 +575,13 @@ func (c *Client) Validators(
 
 	skipCount := validateSkipCount(page, perPage)
 	v := l.ValidatorSet.Validators[skipCount : skipCount+cmtmath.MinInt(perPage, totalCount-skipCount)]
+	if !native && l.ValidatorSet.IsPaired() {
+		projected := make([]*types.Validator, len(v))
+		for i, val := range v {
+			projected[i] = val.LegacyValidator(l.Height)
+		}
+		v = projected
+	}
 
 	return &ctypes.ResultValidators{
 		BlockHeight: l.Height,
@@ -562,15 +610,15 @@ func (c *Client) UnsubscribeAll(ctx context.Context, subscriber string) error {
 }
 
 func (c *Client) updateLightClientIfNeededTo(ctx context.Context, height *int64) (*types.LightBlock, error) {
-	var (
-		l   *types.LightBlock
-		err error
-	)
 	if height == nil {
-		l, err = c.lc.Update(ctx, time.Now())
-	} else {
-		l, err = c.lc.VerifyLightBlockAtHeight(ctx, *height, time.Now())
+		l, err := c.lc.Update(ctx, time.Now())
+		if err != nil || l != nil {
+			return l, err
+		}
+		// Update returns nil when the latest block is already trusted.
+		return c.lc.TrustedLightBlock(0)
 	}
+	l, err := c.lc.VerifyLightBlockAtHeight(ctx, *height, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("failed to update light client to %d: %w", *height, err)
 	}

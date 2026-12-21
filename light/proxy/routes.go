@@ -1,6 +1,8 @@
 package proxy
 
 import (
+	"context"
+
 	"github.com/cometbft/cometbft/libs/bytes"
 	lrpc "github.com/cometbft/cometbft/light/rpc"
 	rpcclient "github.com/cometbft/cometbft/rpc/client"
@@ -29,11 +31,13 @@ func RPCRoutes(c *lrpc.Client) map[string]*rpcserver.RPCFunc {
 		"header_by_hash":       rpcserver.NewRPCFunc(makeHeaderByHashFunc(c), "hash", rpcserver.Cacheable()),
 		"block_by_hash":        rpcserver.NewRPCFunc(makeBlockByHashFunc(c), "hash", rpcserver.Cacheable()),
 		"block_results":        rpcserver.NewRPCFunc(makeBlockResultsFunc(c), "height", rpcserver.Cacheable("height")),
-		"commit":               rpcserver.NewRPCFunc(makeCommitFunc(c), "height", rpcserver.Cacheable("height")),
+		"commit":               rpcserver.NewRPCFunc(makeCommitFunc(c.Commit), "height", rpcserver.Cacheable("height")),
+		"pq_commit":            rpcserver.NewRPCFunc(makeCommitFunc(c.PQCommit), "height", rpcserver.Cacheable("height")),
 		"tx":                   rpcserver.NewRPCFunc(makeTxFunc(c), "hash,prove", rpcserver.Cacheable()),
 		"tx_search":            rpcserver.NewRPCFunc(makeTxSearchFunc(c), "query,prove,page,per_page,order_by"),
 		"block_search":         rpcserver.NewRPCFunc(makeBlockSearchFunc(c), "query,page,per_page,order_by"),
-		"validators":           rpcserver.NewRPCFunc(makeValidatorsFunc(c), "height,page,per_page", rpcserver.Cacheable("height")),
+		"validators":           rpcserver.NewRPCFunc(makeValidatorsFunc(c.Validators), "height,page,per_page", rpcserver.Cacheable("height")),
+		"pq_validators":        rpcserver.NewRPCFunc(makeValidatorsFunc(c.PQValidators), "height,page,per_page", rpcserver.Cacheable("height")),
 		"dump_consensus_state": rpcserver.NewRPCFunc(makeDumpConsensusStateFunc(c), ""),
 		"consensus_state":      rpcserver.NewRPCFunc(makeConsensusStateFunc(c), ""),
 		"consensus_params":     rpcserver.NewRPCFunc(makeConsensusParamsFunc(c), "height", rpcserver.Cacheable("height")),
@@ -144,9 +148,9 @@ func makeBlockResultsFunc(c *lrpc.Client) rpcBlockResultsFunc {
 
 type rpcCommitFunc func(ctx *rpctypes.Context, height *int64) (*ctypes.ResultCommit, error)
 
-func makeCommitFunc(c *lrpc.Client) rpcCommitFunc {
+func makeCommitFunc(commit func(context.Context, *int64) (*ctypes.ResultCommit, error)) rpcCommitFunc {
 	return func(ctx *rpctypes.Context, height *int64) (*ctypes.ResultCommit, error) {
-		return c.Commit(ctx.Context(), height)
+		return commit(ctx.Context(), height)
 	}
 }
 
@@ -201,9 +205,9 @@ func makeBlockSearchFunc(c *lrpc.Client) rpcBlockSearchFunc {
 type rpcValidatorsFunc func(ctx *rpctypes.Context, height *int64,
 	page, perPage *int) (*ctypes.ResultValidators, error)
 
-func makeValidatorsFunc(c *lrpc.Client) rpcValidatorsFunc {
+func makeValidatorsFunc(validators func(context.Context, *int64, *int, *int) (*ctypes.ResultValidators, error)) rpcValidatorsFunc {
 	return func(ctx *rpctypes.Context, height *int64, page, perPage *int) (*ctypes.ResultValidators, error) {
-		return c.Validators(ctx.Context(), height, page, perPage)
+		return validators(ctx.Context(), height, page, perPage)
 	}
 }
 

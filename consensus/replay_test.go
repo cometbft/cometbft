@@ -24,6 +24,7 @@ import (
 	"github.com/cometbft/cometbft/abci/types/mocks"
 	cfg "github.com/cometbft/cometbft/config"
 	cryptoenc "github.com/cometbft/cometbft/crypto/encoding"
+	"github.com/cometbft/cometbft/crypto/merkle"
 	"github.com/cometbft/cometbft/internal/test"
 	"github.com/cometbft/cometbft/libs/log"
 	cmtrand "github.com/cometbft/cometbft/libs/rand"
@@ -33,6 +34,7 @@ import (
 	"github.com/cometbft/cometbft/proxy"
 	sm "github.com/cometbft/cometbft/state"
 	smmocks "github.com/cometbft/cometbft/state/mocks"
+	"github.com/cometbft/cometbft/store"
 	"github.com/cometbft/cometbft/types"
 )
 
@@ -637,6 +639,57 @@ func setupChainWithChangingValidators(t *testing.T, name string, nBlocks int) (*
 		extCommits = append(extCommits, css[0].blockStore.LoadBlockExtendedCommit(int64(i)))
 	}
 	return config, chain, extCommits, genesisState
+}
+
+func TestHandshakeReplayInitialBlock(t *testing.T) {
+	genDoc, _ := randGenesisDoc(1, false, 10, types.DefaultConsensusParams())
+	genDoc.InitialHeight = 100
+	state, err := sm.MakeGenesisState(genDoc)
+	require.NoError(t, err)
+	state.LastResultsHash = merkle.HashFromByteSlices(nil)
+
+	block, err := state.MakeBlock(state.InitialHeight, nil, &types.Commit{}, nil, state.Validators.GetProposer().Address)
+	require.NoError(t, err)
+	parts, err := block.MakePartSet(types.BlockPartSizeBytes)
+	require.NoError(t, err)
+	blockStore := store.NewBlockStore(dbm.NewMemDB())
+	blockStore.SaveBlock(block, parts, &types.Commit{Height: block.Height})
+
+	t.Run("app below initial height", func(t *testing.T) {
+		appHeight := block.Height - 1
+		handshaker := NewHandshaker(nil, state, blockStore, genDoc)
+		_, err := handshaker.ReplayBlocks(state, nil, appHeight, nil)
+		require.ErrorIs(t, err, sm.ErrAppBlockHeightTooLow{AppHeight: appHeight, StoreBase: block.Height})
+	})
+
+	for _, appHeight := range []int64{0, block.Height} {
+		t.Run(fmt.Sprintf("app_height_%d", appHeight), func(t *testing.T) {
+			stateStore := sm.NewStore(dbm.NewMemDB(), sm.StoreOptions{})
+			require.NoError(t, stateStore.Save(state))
+			app := mocks.NewApplication(t)
+			info := &abci.ResponseInfo{LastBlockHeight: appHeight}
+			result := &abci.ResponseFinalizeBlock{AppHash: []byte("committed")}
+			if appHeight == 0 {
+				app.On("InitChain", mock.Anything, mock.Anything).Return(&abci.ResponseInitChain{}, nil).Once()
+				app.On("FinalizeBlock", mock.Anything, mock.Anything).Return(result, nil).Once()
+				app.On("Commit", mock.Anything, mock.Anything).Return(&abci.ResponseCommit{}, nil).Once()
+			} else {
+				info.LastBlockAppHash = result.AppHash
+				require.NoError(t, stateStore.SaveFinalizeBlockResponse(block.Height, result))
+			}
+			app.On("Info", mock.Anything, mock.Anything).Return(info, nil)
+			proxyApp := proxy.NewAppConns(proxy.NewLocalClientCreator(app), proxy.NopMetrics())
+			require.NoError(t, proxyApp.Start())
+			t.Cleanup(func() { require.NoError(t, proxyApp.Stop()) })
+
+			handshaker := NewHandshaker(stateStore, state, blockStore, genDoc)
+			require.NoError(t, handshaker.Handshake(proxyApp))
+			recovered, err := stateStore.Load()
+			require.NoError(t, err)
+			require.Equal(t, genDoc.InitialHeight, recovered.LastBlockHeight)
+			require.Equal(t, result.AppHash, recovered.AppHash)
+		})
+	}
 }
 
 // Sync from scratch

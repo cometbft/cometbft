@@ -29,6 +29,7 @@ import (
 	"github.com/cometbft/cometbft/privval"
 	"github.com/cometbft/cometbft/proxy"
 	sm "github.com/cometbft/cometbft/state"
+	statesyncmocks "github.com/cometbft/cometbft/statesync/mocks"
 	"github.com/cometbft/cometbft/store"
 	"github.com/cometbft/cometbft/types"
 	cmttime "github.com/cometbft/cometbft/types/time"
@@ -453,6 +454,37 @@ func TestMaxProposalBlockSize(t *testing.T) {
 	partSet, err := block.MakePartSet(partSize)
 	require.NoError(t, err)
 	assert.EqualValues(t, partSet.ByteSize(), int64(pb.Size()))
+}
+
+func TestNodeStartStateSync(t *testing.T) {
+	for _, mempoolType := range []string{cfg.MempoolTypeFlood, cfg.MempoolTypeNop} {
+		t.Run(mempoolType, func(t *testing.T) {
+			config := newNodeTestConfig(t, "node_start_state_sync_test")
+			defer os.RemoveAll(config.RootDir)
+			config.Mempool.Type = mempoolType
+			config.StateSync.Enable = true
+			config.StateSync.DiscoveryTime = 0 // no peers: do not wait for snapshots
+
+			nodeKey, err := p2p.LoadOrGenNodeKey(config.NodeKeyFile())
+			require.NoError(t, err)
+
+			n, err := NewNode(config,
+				types.NewMockPV(), // the only genesis validator does not state sync
+				nodeKey,
+				proxy.DefaultClientCreator(config.ProxyApp, config.ABCI, config.DBDir()),
+				DefaultGenesisDocProviderFunc(config),
+				cfg.DefaultDBProvider,
+				DefaultMetricsProvider(config.Instrumentation),
+				log.TestingLogger(),
+				StateProvider(&statesyncmocks.StateProvider{}),
+			)
+			require.NoError(t, err)
+			require.True(t, n.stateSync)
+
+			require.NoError(t, n.Start())
+			require.NoError(t, n.Stop())
+		})
+	}
 }
 
 func TestNodeNewNodeCustomReactors(t *testing.T) {

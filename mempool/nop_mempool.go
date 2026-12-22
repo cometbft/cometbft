@@ -108,3 +108,6 @@ func (*NopMempoolReactor) Receive(p2p.Envelope) {}
 
 // SetSwitch does nothing.
 func (*NopMempoolReactor) SetSwitch(p2p.Switcher) {}
+
+// EnableInOutTxs does nothing.
+func (*NopMempoolReactor) EnableInOutTxs() {}

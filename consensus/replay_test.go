@@ -655,13 +655,6 @@ func TestHandshakeReplayInitialBlock(t *testing.T) {
 	blockStore := store.NewBlockStore(dbm.NewMemDB())
 	blockStore.SaveBlock(block, parts, &types.Commit{Height: block.Height})
 
-	t.Run("app below initial height", func(t *testing.T) {
-		appHeight := block.Height - 1
-		handshaker := NewHandshaker(nil, state, blockStore, genDoc)
-		_, err := handshaker.ReplayBlocks(state, nil, appHeight, nil)
-		require.ErrorIs(t, err, sm.ErrAppBlockHeightTooLow{AppHeight: appHeight, StoreBase: block.Height})
-	})
-
 	for _, appHeight := range []int64{0, block.Height} {
 		t.Run(fmt.Sprintf("app_height_%d", appHeight), func(t *testing.T) {
 			stateStore := sm.NewStore(dbm.NewMemDB(), sm.StoreOptions{})

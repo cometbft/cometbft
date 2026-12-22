@@ -291,6 +291,26 @@ func createEvidenceReactor(config *cfg.Config, dbProvider cfg.DBProvider,
 	return evidenceReactor, evidencePool, nil
 }
 
+func stateSyncHeight(state sm.State, stateStore sm.Store, blockStore *store.BlockStore) int64 {
+	if !blockStore.IsEmpty() {
+		return 0
+	}
+	offlineHeight, err := stateStore.GetOfflineStateSyncHeight()
+	if err != nil && err.Error() != "value empty" {
+		panic(fmt.Sprintf("failed to retrieve statesynced height from store %s; expected state store height to be %v", err, state.LastBlockHeight))
+	}
+	if offlineHeight != 0 || state.LastBlockHeight <= 0 {
+		return offlineHeight
+	}
+
+	height := state.LastBlockHeight
+	commit := blockStore.LoadSeenCommit(height)
+	if commit == nil || state.LastValidators.VerifyCommit(state.ChainID, state.LastBlockID, height, commit) != nil {
+		return 0
+	}
+	return height
+}
+
 func createBlocksyncReactor(
 	enabled bool,
 	config *cfg.Config,
@@ -621,15 +641,16 @@ func (n *Node) performStateSync() error {
 			return
 		}
 
-		err = n.stateStore.Bootstrap(state)
-		if err != nil {
-			logger.Error("Failed to bootstrap node with new state", "err", err)
-			return
-		}
-
+		// Save the commit before the state. A restart can only resume from a state whose commit is stored.
 		err = n.blockStore.SaveSeenCommit(state.LastBlockHeight, commit)
 		if err != nil {
 			logger.Error("Failed to store last seen commit", "err", err)
+			return
+		}
+
+		err = n.stateStore.Bootstrap(state)
+		if err != nil {
+			logger.Error("Failed to bootstrap node with new state", "err", err)
 			return
 		}
 

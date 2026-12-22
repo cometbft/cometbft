@@ -432,14 +432,7 @@ func NewNodeWithContext(
 		sm.BlockExecutorWithBlockTimeTolerance(config.Consensus.BlockTimeTolerance),
 	)
 
-	offlineStateSyncHeight := int64(0)
-	if blockStore.Height() == 0 {
-		offlineStateSyncHeight, err = blockExec.Store().GetOfflineStateSyncHeight()
-		if err != nil && err.Error() != "value empty" {
-			panic(fmt.Sprintf("failed to retrieve statesynced height from store %s; expected state store height to be %v", err, state.LastBlockHeight))
-		}
-	}
-
+	syncHeight := stateSyncHeight(state, stateStore, blockStore)
 	bcReactor, err := createBlocksyncReactor(
 		enableBlockSync,
 		config,
@@ -447,7 +440,7 @@ func NewNodeWithContext(
 		blockExec,
 		blockStore,
 		localAddr,
-		offlineStateSyncHeight,
+		syncHeight,
 		logger,
 		bsMetrics,
 	)
@@ -457,7 +450,7 @@ func NewNodeWithContext(
 
 	consensusReactor, consensusState := createConsensusReactor(
 		config, state, blockExec, blockStore, mempool, evidencePool,
-		privValidator, csMetrics, consensusWaitForSync, eventBus, consensusLogger, offlineStateSyncHeight,
+		privValidator, csMetrics, consensusWaitForSync, eventBus, consensusLogger, syncHeight,
 	)
 
 	err = stateStore.SetOfflineStateSyncHeight(0)

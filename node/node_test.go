@@ -123,6 +123,24 @@ func TestNodeRestartAfterStateSync(t *testing.T) {
 	require.True(t, rs.LastCommit.HasTwoThirdsMajority())
 }
 
+func TestStateSyncHeightRequiresMatchingCommit(t *testing.T) {
+	s, stateDB, privVals := state(1, 3)
+	s.LastBlockID = test.MakeBlockID()
+	stateStore := sm.NewStore(stateDB, sm.StoreOptions{})
+	blockStore := store.NewBlockStore(dbm.NewMemDB())
+	require.Zero(t, stateSyncHeight(s, stateStore, blockStore), "missing commit")
+
+	commit, err := test.MakeCommit(test.MakeBlockID(), s.LastBlockHeight, 0,
+		s.LastValidators, privVals, s.ChainID, s.LastBlockTime)
+	require.NoError(t, err)
+	require.NoError(t, blockStore.SaveSeenCommit(s.LastBlockHeight, commit))
+	require.Zero(t, stateSyncHeight(s, stateStore, blockStore), "commit for another block")
+
+	s.LastBlockID = commit.BlockID
+	s.ChainID = "another-chain"
+	require.Zero(t, stateSyncHeight(s, stateStore, blockStore), "invalid signature")
+}
+
 func TestSplitAndTrimEmpty(t *testing.T) {
 	testCases := []struct {
 		s        string

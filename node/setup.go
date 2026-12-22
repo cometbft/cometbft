@@ -641,15 +641,16 @@ func (n *Node) performStateSync() error {
 			return
 		}
 
-		err = n.stateStore.Bootstrap(state)
-		if err != nil {
-			logger.Error("Failed to bootstrap node with new state", "err", err)
-			return
-		}
-
+		// Save the commit before the state. A restart can only resume from a state whose commit is stored.
 		err = n.blockStore.SaveSeenCommit(state.LastBlockHeight, commit)
 		if err != nil {
 			logger.Error("Failed to store last seen commit", "err", err)
+			return
+		}
+
+		err = n.stateStore.Bootstrap(state)
+		if err != nil {
+			logger.Error("Failed to bootstrap node with new state", "err", err)
 			return
 		}
 

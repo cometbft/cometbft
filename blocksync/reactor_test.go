@@ -882,17 +882,11 @@ func (bcR *ByzantineReactor) respondToPeer(msg *bcproto.BlockRequest, src p2p.Pe
 		extCommit.ExtendedSignatures[len(extCommit.ExtendedSignatures)-1].Signature = []byte("invalid signature")
 	}
 
-	bl, err := block.ToProto()
-	if err != nil {
-		bcR.Logger.Error("could not convert msg to protobuf", "err", err)
-		return false
-	}
-
 	return src.TrySend(p2p.Envelope{
 		ChannelID: BlocksyncChannel,
 		Message: &bcproto.BlockResponse{
-			Block:     bl,
-			ExtCommit: extCommit.ToProto(),
+			BlockBytes: bcR.store.LoadBlockBytes(msg.Height),
+			ExtCommit:  extCommit.ToProto(),
 		},
 	})
 }
@@ -912,7 +906,30 @@ func (bcR *ByzantineReactor) Receive(e p2p.Envelope) {
 	case *bcproto.BlockRequest:
 		bcR.respondToPeer(msg, e.Src)
 	case *bcproto.BlockResponse:
-		bi, err := types.BlockFromProto(msg.Block)
+		var (
+			bi         *types.Block
+			blockParts *types.PartSet
+			blockSize  int
+			err        error
+		)
+		if len(msg.BlockBytes) > 0 {
+			pbb := new(cmtproto.Block)
+			if err = proto.Unmarshal(msg.BlockBytes, pbb); err != nil {
+				bcR.Logger.Error("Peer sent us undecodable block bytes", "peer", e.Src, "err", err)
+				bcR.Switch.StopPeerForError(e.Src, err)
+				return
+			}
+			bi, err = types.BlockFromProto(pbb)
+			if err == nil {
+				blockParts = types.NewPartSetFromData(msg.BlockBytes, types.BlockPartSizeBytes)
+				blockSize = len(msg.BlockBytes)
+			}
+		} else {
+			bi, err = types.BlockFromProto(msg.Block)
+			if err == nil {
+				blockSize = msg.Block.Size()
+			}
+		}
 		if err != nil {
 			bcR.Logger.Error("Peer sent us invalid block", "peer", e.Src, "msg", e.Message, "err", err)
 			bcR.Switch.StopPeerForError(e.Src, err)
@@ -920,7 +937,6 @@ func (bcR *ByzantineReactor) Receive(e p2p.Envelope) {
 		}
 		var extCommit *types.ExtendedCommit
 		if msg.ExtCommit != nil {
-			var err error
 			extCommit, err = types.ExtendedCommitFromProto(msg.ExtCommit)
 			if err != nil {
 				bcR.Logger.Error("failed to convert extended commit from proto",
@@ -931,7 +947,7 @@ func (bcR *ByzantineReactor) Receive(e p2p.Envelope) {
 			}
 		}
 
-		if err := bcR.pool.AddBlock(e.Src.ID(), bi, extCommit, msg.Block.Size()); err != nil {
+		if err := bcR.pool.AddBlock(e.Src.ID(), bi, blockParts, extCommit, blockSize); err != nil {
 			bcR.Logger.Error("failed to add block", "peer", e.Src, "err", err)
 		}
 	case *bcproto.StatusRequest:

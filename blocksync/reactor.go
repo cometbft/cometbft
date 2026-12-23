@@ -8,10 +8,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cosmos/gogoproto/proto"
+
 	"github.com/cometbft/cometbft/crypto"
 	"github.com/cometbft/cometbft/libs/log"
 	"github.com/cometbft/cometbft/p2p"
 	bcproto "github.com/cometbft/cometbft/proto/tendermint/blocksync"
+	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	sm "github.com/cometbft/cometbft/state"
 	"github.com/cometbft/cometbft/store"
 	"github.com/cometbft/cometbft/types"
@@ -288,9 +291,12 @@ func (r *Reactor) RemovePeer(peer p2p.Peer, _ any) {
 // respondToPeer loads a block and sends it to the requesting peer,
 // if we have it. Otherwise, we'll respond saying we don't have it.
 func (r *Reactor) respondToPeer(msg *bcproto.BlockRequest, src p2p.Peer) {
-	// Load the block directly in proto form to skip the BlockFromProto+ToProto round-trip.
-	bl := r.store.LoadBlockProto(msg.Height)
-	if bl == nil {
+	// Send the block as the exact bytes it was committed as, reassembled from
+	// its stored parts. The requester rebuilds the part set from these bytes, so
+	// the recomputed PartSetHeader matches the one the commit signed even when
+	// the encoding is not canonical. See cometbft/cometbft#5446.
+	blockBytes := r.store.LoadBlockBytes(msg.Height)
+	if blockBytes == nil {
 		r.Logger.Info("Peer asking for a block we don't have", "src", src, "height", msg.Height)
 		src.TrySend(p2p.Envelope{
 			ChannelID: BlocksyncChannel,
@@ -318,14 +324,41 @@ func (r *Reactor) respondToPeer(msg *bcproto.BlockRequest, src p2p.Peer) {
 	src.TrySend(p2p.Envelope{
 		ChannelID: BlocksyncChannel,
 		Message: &bcproto.BlockResponse{
-			Block:     bl,
-			ExtCommit: extCommit.ToProto(),
+			BlockBytes: blockBytes,
+			ExtCommit:  extCommit.ToProto(),
 		},
 	})
 }
 
 func (r *Reactor) handlePeerResponse(msg *bcproto.BlockResponse, src p2p.Peer) {
-	bi, err := types.BlockFromProto(msg.Block)
+	// Prefer the raw block bytes when the peer provides them: decoding the block
+	// and rebuilding its part set from the same bytes reproduces the signed
+	// PartSetHeader even for a non-canonical encoding (cometbft/cometbft#5446).
+	// Fall back to the decoded block from an older peer that does not set them.
+	var (
+		bi         *types.Block
+		blockParts *types.PartSet
+		blockSize  int
+		err        error
+	)
+	if len(msg.BlockBytes) > 0 {
+		pbb := new(cmtproto.Block)
+		if err = proto.Unmarshal(msg.BlockBytes, pbb); err != nil {
+			r.Logger.Error("Peer sent us undecodable block bytes", "peer", src, "err", err)
+			r.stopPeerForError(src, err)
+			return
+		}
+		bi, err = types.BlockFromProto(pbb)
+		if err == nil {
+			blockParts = types.NewPartSetFromData(msg.BlockBytes, types.BlockPartSizeBytes)
+			blockSize = len(msg.BlockBytes)
+		}
+	} else {
+		bi, err = types.BlockFromProto(msg.Block)
+		if err == nil {
+			blockSize = msg.Block.Size()
+		}
+	}
 	if err != nil {
 		r.Logger.Error("Peer sent us invalid block", "peer", src, "msg", msg, "err", err)
 		r.stopPeerForError(src, err)
@@ -342,7 +375,7 @@ func (r *Reactor) handlePeerResponse(msg *bcproto.BlockResponse, src p2p.Peer) {
 		}
 	}
 
-	if err := r.pool.AddBlock(src.ID(), bi, extCommit, msg.Block.Size()); err != nil {
+	if err := r.pool.AddBlock(src.ID(), bi, blockParts, extCommit, blockSize); err != nil {
 		r.Logger.Error("Failed to add block", "peer", src, "err", err)
 	}
 }
@@ -587,7 +620,7 @@ FOR_LOOP:
 			// routine.
 
 			// See if there are any blocks to sync.
-			first, second, extCommit := r.pool.PeekTwoBlocks()
+			first, second, firstParts, extCommit := r.pool.PeekTwoBlocks()
 			if first == nil || second == nil {
 				// we need to have fetched two consecutive blocks in order to
 				// perform blocksync verification
@@ -613,10 +646,17 @@ FOR_LOOP:
 			// Try again quickly next loop.
 			didProcessCh <- struct{}{}
 
-			firstParts, err := first.MakePartSet(types.BlockPartSizeBytes)
-			if err != nil {
-				r.Logger.Error("Failed to make part set", "height", first.Height, "err", err.Error())
-				break FOR_LOOP
+			var err error
+			if firstParts == nil {
+				// A legacy peer (before cometbft/cometbft#5446) sent no block
+				// bytes, so the pool holds no part set. Rebuild it by re-encoding.
+				// This reproduces the committed PartSetHeader only when the
+				// block's encoding is canonical.
+				firstParts, err = first.MakePartSet(types.BlockPartSizeBytes)
+				if err != nil {
+					r.Logger.Error("Failed to make part set", "height", first.Height, "err", err.Error())
+					break FOR_LOOP
+				}
 			}
 
 			firstPartSetHeader := firstParts.Header()

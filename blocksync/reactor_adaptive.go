@@ -47,7 +47,7 @@ func (r *Reactor) blockIngestorRoutine(blockIngestor BlockIngestor) {
 		case <-ticker.C:
 			// See if there are any blocks to sync. We need two consecutive blocks
 			// in order to perform blocksync verification.
-			block, nextBlock, extCommit := r.pool.PeekTwoBlocks()
+			block, nextBlock, blockParts, extCommit := r.pool.PeekTwoBlocks()
 			if block == nil || nextBlock == nil {
 				continue
 			}
@@ -100,11 +100,18 @@ func (r *Reactor) blockIngestorRoutine(blockIngestor BlockIngestor) {
 				return
 			}
 
-			blockParts, err := block.MakePartSet(types.BlockPartSizeBytes)
-			if err != nil {
-				// should not happen
-				r.Logger.Error("Failed to make part set. Halting blocksync", "height", block.Height, "err", err)
-				return
+			if blockParts == nil {
+				// A legacy peer (before cometbft/cometbft#5446) sent no block
+				// bytes, so the pool holds no part set. Rebuild it by re-encoding.
+				// This reproduces the committed PartSetHeader only when the
+				// block's encoding is canonical.
+				var err error
+				blockParts, err = block.MakePartSet(types.BlockPartSizeBytes)
+				if err != nil {
+					// should not happen
+					r.Logger.Error("Failed to make part set. Halting blocksync", "height", block.Height, "err", err)
+					return
+				}
 			}
 
 			// create ingest candidate block...

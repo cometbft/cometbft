@@ -115,8 +115,9 @@ func (m *NoBlockResponse) GetHeight() int64 {
 
 // BlockResponse returns block to the requested
 type BlockResponse struct {
-	Block     *types.Block          `protobuf:"bytes,1,opt,name=block,proto3" json:"block,omitempty"`
-	ExtCommit *types.ExtendedCommit `protobuf:"bytes,2,opt,name=ext_commit,json=extCommit,proto3" json:"ext_commit,omitempty"`
+	Block      *types.Block          `protobuf:"bytes,1,opt,name=block,proto3" json:"block,omitempty"`
+	ExtCommit  *types.ExtendedCommit `protobuf:"bytes,2,opt,name=ext_commit,json=extCommit,proto3" json:"ext_commit,omitempty"`
+	BlockBytes []byte                `protobuf:"bytes,3,opt,name=block_bytes,json=blockBytes,proto3" json:"block_bytes,omitempty"`
 }
 
 func (m *BlockResponse) Reset()         { *m = BlockResponse{} }
@@ -162,6 +163,13 @@ func (m *BlockResponse) GetBlock() *types.Block {
 func (m *BlockResponse) GetExtCommit() *types.ExtendedCommit {
 	if m != nil {
 		return m.ExtCommit
+	}
+	return nil
+}
+
+func (m *BlockResponse) GetBlockBytes() []byte {
+	if m != nil {
+		return m.BlockBytes
 	}
 	return nil
 }
@@ -497,6 +505,13 @@ func (m *BlockResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	if len(m.BlockBytes) > 0 {
+		i -= len(m.BlockBytes)
+		copy(dAtA[i:], m.BlockBytes)
+		i = encodeVarintTypes(dAtA, i, uint64(len(m.BlockBytes)))
+		i--
+		dAtA[i] = 0x1a
+	}
 	if m.ExtCommit != nil {
 		{
 			size, err := m.ExtCommit.MarshalToSizedBuffer(dAtA[:i])
@@ -764,6 +779,10 @@ func (m *BlockResponse) Size() (n int) {
 	}
 	if m.ExtCommit != nil {
 		l = m.ExtCommit.Size()
+		n += 1 + l + sovTypes(uint64(l))
+	}
+	l = len(m.BlockBytes)
+	if l > 0 {
 		n += 1 + l + sovTypes(uint64(l))
 	}
 	return n
@@ -1109,6 +1128,40 @@ func (m *BlockResponse) Unmarshal(dAtA []byte) error {
 			}
 			if err := m.ExtCommit.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
 				return err
+			}
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BlockBytes", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowTypes
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthTypes
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthTypes
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.BlockBytes = append(m.BlockBytes[:0], dAtA[iNdEx:postIndex]...)
+			if m.BlockBytes == nil {
+				m.BlockBytes = []byte{}
 			}
 			iNdEx = postIndex
 		default:

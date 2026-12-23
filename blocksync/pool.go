@@ -270,12 +270,13 @@ func (pool *BlockPool) IsCaughtUp() bool {
 // as we switch from block sync to consensus mode.
 //
 // The caller will verify the commit.
-func (pool *BlockPool) PeekTwoBlocks() (first, second *types.Block, firstExtCommit *types.ExtendedCommit) {
+func (pool *BlockPool) PeekTwoBlocks() (first, second *types.Block, firstParts *types.PartSet, firstExtCommit *types.ExtendedCommit) {
 	pool.mtx.Lock()
 	defer pool.mtx.Unlock()
 
 	if r := pool.requesters[pool.height]; r != nil {
 		first = r.getBlock()
+		firstParts = r.getBlockParts()
 		firstExtCommit = r.getExtendedCommit()
 	}
 	if r := pool.requesters[pool.height+1]; r != nil {
@@ -357,7 +358,7 @@ func (pool *BlockPool) RedoRequest(height int64) p2p.ID {
 // need to switch over from block sync to consensus at this height. If the
 // height of the extended commit and the height of the block do not match, we
 // do not add the block and return an error.
-func (pool *BlockPool) AddBlock(peerID p2p.ID, block *types.Block, extCommit *types.ExtendedCommit, blockSize int) error {
+func (pool *BlockPool) AddBlock(peerID p2p.ID, block *types.Block, blockParts *types.PartSet, extCommit *types.ExtendedCommit, blockSize int) error {
 	if extCommit != nil && block.Height != extCommit.Height {
 		err := fmt.Errorf("block height %d != extCommit height %d", block.Height, extCommit.Height)
 		// Peer sent us an invalid block => remove it.
@@ -389,7 +390,7 @@ func (pool *BlockPool) AddBlock(peerID p2p.ID, block *types.Block, extCommit *ty
 		return fmt.Errorf("got an already committed block #%d (possibly from the slow peer %s)", block.Height, peerID)
 	}
 
-	if !requester.setBlock(block, extCommit, peerID) {
+	if !requester.setBlock(block, blockParts, extCommit, peerID) {
 		sendErr = fmt.Errorf("requested block #%d from %v, not %s", block.Height, requester.requestedFrom(), peerID)
 		return sendErr
 	}
@@ -736,6 +737,7 @@ type bpRequester struct {
 	generation   uint64      // incremented each outer loop; protects against stale redo events; protected by mtx
 	redoPeers    []redoEvent // peers that need to be re-requested; protected by mtx
 	block        *types.Block
+	blockParts   *types.PartSet // part set rebuilt from the peer's block bytes; nil for a legacy peer
 	extCommit    *types.ExtendedCommit
 }
 
@@ -768,7 +770,7 @@ func (bpr *bpRequester) OnStart() error {
 }
 
 // Returns true if the peer(s) match and block doesn't already exist.
-func (bpr *bpRequester) setBlock(block *types.Block, extCommit *types.ExtendedCommit, peerID p2p.ID) bool {
+func (bpr *bpRequester) setBlock(block *types.Block, blockParts *types.PartSet, extCommit *types.ExtendedCommit, peerID p2p.ID) bool {
 	bpr.mtx.Lock()
 	if bpr.peerID != peerID && bpr.secondPeerID != peerID {
 		bpr.mtx.Unlock()
@@ -780,6 +782,7 @@ func (bpr *bpRequester) setBlock(block *types.Block, extCommit *types.ExtendedCo
 	}
 
 	bpr.block = block
+	bpr.blockParts = blockParts
 	bpr.extCommit = extCommit
 	bpr.gotBlockFrom = peerID
 	bpr.mtx.Unlock()
@@ -795,6 +798,14 @@ func (bpr *bpRequester) getBlock() *types.Block {
 	bpr.mtx.Lock()
 	defer bpr.mtx.Unlock()
 	return bpr.block
+}
+
+// getBlockParts returns the part set the peer's block bytes were rebuilt into,
+// or nil when the block came from a legacy peer that sent no block bytes.
+func (bpr *bpRequester) getBlockParts() *types.PartSet {
+	bpr.mtx.Lock()
+	defer bpr.mtx.Unlock()
+	return bpr.blockParts
 }
 
 func (bpr *bpRequester) getExtendedCommit() *types.ExtendedCommit {
@@ -839,6 +850,7 @@ func (bpr *bpRequester) reset(peerID p2p.ID) (removedBlock bool) {
 	// Only remove the block if we got it from that peer.
 	if bpr.gotBlockFrom == peerID {
 		bpr.block = nil
+		bpr.blockParts = nil
 		bpr.extCommit = nil
 		bpr.gotBlockFrom = ""
 		removedBlock = true

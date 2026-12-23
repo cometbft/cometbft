@@ -275,8 +275,7 @@ func (pool *BlockPool) PeekTwoBlocks() (first, second *types.Block, firstParts *
 	defer pool.mtx.Unlock()
 
 	if r := pool.requesters[pool.height]; r != nil {
-		first, firstParts = r.getBlock(), r.getBlockParts()
-		firstExtCommit = r.getExtendedCommit()
+		first, firstParts, firstExtCommit = r.response()
 	}
 	if r := pool.requesters[pool.height+1]; r != nil {
 		second = r.getBlock()
@@ -799,16 +798,11 @@ func (bpr *bpRequester) getBlock() *types.Block {
 	return bpr.block
 }
 
-func (bpr *bpRequester) getBlockParts() *types.PartSet {
+// response returns the whole peer response under one lock, because reset clears it without pool.mtx.
+func (bpr *bpRequester) response() (*types.Block, *types.PartSet, *types.ExtendedCommit) {
 	bpr.mtx.Lock()
 	defer bpr.mtx.Unlock()
-	return bpr.blockParts
-}
-
-func (bpr *bpRequester) getExtendedCommit() *types.ExtendedCommit {
-	bpr.mtx.Lock()
-	defer bpr.mtx.Unlock()
-	return bpr.extCommit
+	return bpr.block, bpr.blockParts, bpr.extCommit
 }
 
 // Returns the IDs of peers we've requested a block from.

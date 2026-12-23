@@ -3,7 +3,6 @@ package blocksync
 import (
 	"fmt"
 	"os"
-	"reflect"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -392,7 +391,7 @@ func TestSyncPastBlockWithUnknownField(t *testing.T) {
 	pairs := []ReactorPair{server, syncing}
 
 	p2p.MakeConnectedSwitches(config.P2P, len(pairs), func(i int, s *p2p.Switch) *p2p.Switch {
-		// ByzantineReactor has its own Receive, so run the Reactor inside it.
+		// ByzantineReactor has its own respondToPeer, so run the Reactor inside it.
 		s.AddReactor("BLOCKSYNC", pairs[i].reactor.Reactor)
 		return s
 	}, p2p.Connect2Switches)
@@ -892,8 +891,8 @@ func NewByzantineReactor(conR *Reactor) *ByzantineReactor {
 // if we have it. Otherwise, we'll respond saying we don't have it.
 // Byzantine modification: if corruptedBlock is set, send the wrong Block.
 func (bcR *ByzantineReactor) respondToPeer(msg *bcproto.BlockRequest, src p2p.Peer) (queued bool) {
-	block := bcR.store.LoadBlock(msg.Height)
-	if block == nil {
+	bl := bcR.store.LoadBlockBytes(msg.Height)
+	if bl == nil {
 		bcR.Logger.Info("Peer asking for a block we don't have", "src", src, "height", msg.Height)
 		return src.TrySend(p2p.Envelope{
 			ChannelID: BlocksyncChannel,
@@ -912,7 +911,7 @@ func (bcR *ByzantineReactor) respondToPeer(msg *bcproto.BlockRequest, src p2p.Pe
 	if voteExtensionEnabled && !incorrectBlock || !voteExtensionEnabled && incorrectBlock {
 		extCommit = bcR.store.LoadBlockExtendedCommit(msg.Height)
 		if extCommit == nil {
-			bcR.Logger.Error("found block in store with no extended commit", "block", block)
+			bcR.Logger.Error("found block in store with no extended commit", "height", msg.Height)
 			return false
 		}
 	}
@@ -936,68 +935,19 @@ func (bcR *ByzantineReactor) respondToPeer(msg *bcproto.BlockRequest, src p2p.Pe
 	return src.TrySend(p2p.Envelope{
 		ChannelID: BlocksyncChannel,
 		Message: &bcproto.BlockResponse{
-			Block:     bcR.store.LoadBlockBytes(msg.Height),
+			Block:     bl,
 			ExtCommit: extCommit.ToProto(),
 		},
 	})
 }
 
-// Receive implements Reactor by handling 4 types of messages (look below).
-// Copied unchanged from reactor.go so the correct respondToPeer is called.
+// Receive answers block requests with the respondToPeer above and leaves the rest to the Reactor.
 func (bcR *ByzantineReactor) Receive(e p2p.Envelope) {
-	if err := ValidateMsg(e.Message); err != nil {
-		bcR.Logger.Error("Peer sent us invalid msg", "peer", e.Src, "msg", e.Message, "err", err)
-		bcR.Switch.StopPeerForError(e.Src, err)
+	if msg, ok := e.Message.(*bcproto.BlockRequest); ok {
+		bcR.respondToPeer(msg, e.Src)
 		return
 	}
-
-	bcR.Logger.Debug("Receive", "e.Src", e.Src, "chID", e.ChannelID, "msg", e.Message)
-
-	switch msg := e.Message.(type) {
-	case *bcproto.BlockRequest:
-		bcR.respondToPeer(msg, e.Src)
-	case *bcproto.BlockResponse:
-		bi, err := decodeBlock(msg.Block)
-		if err != nil {
-			bcR.Logger.Error("Peer sent us invalid block", "peer", e.Src, "msg", e.Message, "err", err)
-			bcR.Switch.StopPeerForError(e.Src, err)
-			return
-		}
-		var extCommit *types.ExtendedCommit
-		if msg.ExtCommit != nil {
-			var err error
-			extCommit, err = types.ExtendedCommitFromProto(msg.ExtCommit)
-			if err != nil {
-				bcR.Logger.Error("failed to convert extended commit from proto",
-					"peer", e.Src,
-					"err", err)
-				bcR.Switch.StopPeerForError(e.Src, err)
-				return
-			}
-		}
-
-		parts := types.NewPartSetFromData(msg.Block, types.BlockPartSizeBytes)
-		if err := bcR.pool.AddBlock(e.Src.ID(), bi, parts, extCommit, len(msg.Block)); err != nil {
-			bcR.Logger.Error("failed to add block", "peer", e.Src, "err", err)
-		}
-	case *bcproto.StatusRequest:
-		// Send peer our state.
-		e.Src.TrySend(p2p.Envelope{
-			ChannelID: BlocksyncChannel,
-			Message: &bcproto.StatusResponse{
-				Height: bcR.store.Height(),
-				Base:   bcR.store.Base(),
-			},
-		})
-	case *bcproto.StatusResponse:
-		// Got a peer status. Unverified.
-		bcR.pool.SetPeerRange(e.Src.ID(), msg.Base, msg.Height)
-	case *bcproto.NoBlockResponse:
-		bcR.Logger.Debug("Peer does not have requested block", "peer", e.Src, "height", msg.Height)
-		bcR.pool.RedoRequestFrom(msg.Height, e.Src.ID())
-	default:
-		bcR.Logger.Error(fmt.Sprintf("Unknown message type %v", reflect.TypeOf(msg)))
-	}
+	bcR.Reactor.Receive(e)
 }
 
 // TestEnableRaceWithSetPeerRange detects the data race between

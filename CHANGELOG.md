@@ -85,6 +85,10 @@
 
 ### API-BREAKING
 
+- `[blocksync]` `BlockResponse.Block` in `proto/tendermint/blocksync` is now `RawBlock`, the serialized block, and `BlockResponse.GetBlock` is removed.
+  `BlockPool.AddBlock` takes and `BlockPool.PeekTwoBlocks` returns the part set of the block
+  ([\#6241](https://github.com/cometbft/cometbft/pull/6241))
+
 ## v0.40.0
 
 *July 27, 2026*

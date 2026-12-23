@@ -1,6 +1,7 @@
 syntax = "proto3";
 package tendermint.blocksync;
 
+import "gogoproto/gogo.proto";
 import "tendermint/types/block.proto";
 import "tendermint/types/types.proto";
 
@@ -18,7 +19,12 @@ message NoBlockResponse {
 
 // BlockResponse returns block to the requested
 message BlockResponse {
-  tendermint.types.Block block = 1;
+  // Kept in Go as the received bytes: the signed PartSetHeader covers them, and
+  // the encoding is not canonical.
+  tendermint.types.Block block = 1 [
+    (gogoproto.customtype) = "RawBlock",
+    (gogoproto.nullable) = false
+  ];
   tendermint.types.ExtendedCommit ext_commit = 2;
 }
 

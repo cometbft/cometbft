@@ -15,6 +15,8 @@
   ([\#6111](https://github.com/cometbft/cometbft/pull/6111))
 - `[abci/types]` support `ml_dsa_65` and `secp256k1eth` keys in `UpdateValidator` instead of panicking with "key type not supported"
   ([\#6207](https://github.com/cometbft/cometbft/pull/6207))
+- `[blocksync]` send and verify a block as the bytes it was committed as, so that a node can sync past a block with an unknown protobuf field
+  ([\#6241](https://github.com/cometbft/cometbft/pull/6241))
 - `[cmd]` reject negative `--v` and `--n` counts in `cometbft testnet` with an error instead of panicking
   ([\#6139](https://github.com/cometbft/cometbft/pull/6139))
 - `[crypto/encoding]` encode bls12381 keys that a decoder returned, which are pointers, instead of rejecting them as unsupported
@@ -82,6 +84,10 @@
 - `[evidence]` fix block hash calculation ([\#6138](https://github.com/cometbft/cometbft/pull/6138))
 
 ### API-BREAKING
+
+- `[blocksync]` `BlockResponse.Block` in `proto/tendermint/blocksync` is now `RawBlock`, the serialized block, and `BlockResponse.GetBlock` is removed.
+  `BlockPool.AddBlock` takes and `BlockPool.PeekTwoBlocks` returns the part set of the block
+  ([\#6241](https://github.com/cometbft/cometbft/pull/6241))
 
 ## v0.40.0
 

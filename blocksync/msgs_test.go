@@ -84,7 +84,9 @@ func TestBlocksyncMessageVectors(t *testing.T) {
 	block := types.MakeBlock(int64(3), []types.Tx{types.Tx("Hello World")}, nil, nil)
 	block.Version.Block = 11 // overwrite updated protocol version
 
-	bpb, err := block.ToProto()
+	pb, err := block.ToProto()
+	require.NoError(t, err)
+	bpb, err := pb.Marshal()
 	require.NoError(t, err)
 
 	testCases := []struct {
@@ -139,6 +141,10 @@ func TestBlocksyncMessageVectors(t *testing.T) {
 			bz, _ := proto.Marshal(tc.bmsg)
 
 			require.Equal(t, tc.expBytes, hex.EncodeToString(bz))
+
+			var decoded bcproto.Message
+			require.NoError(t, decoded.Unmarshal(bz))
+			require.Equal(t, tc.bmsg, &decoded)
 		})
 	}
 }

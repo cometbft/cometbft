@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/cometbft/cometbft/consensus"
-	"github.com/cometbft/cometbft/types"
 )
 
 // BlockIngestor represents a reactor that can ingest blocks into the consensus state.
@@ -47,7 +46,7 @@ func (r *Reactor) blockIngestorRoutine(blockIngestor BlockIngestor) {
 		case <-ticker.C:
 			// See if there are any blocks to sync. We need two consecutive blocks
 			// in order to perform blocksync verification.
-			block, nextBlock, extCommit := r.pool.PeekTwoBlocks()
+			block, nextBlock, blockParts, extCommit := r.pool.PeekTwoBlocks()
 			if block == nil || nextBlock == nil {
 				continue
 			}
@@ -97,13 +96,6 @@ func (r *Reactor) blockIngestorRoutine(blockIngestor BlockIngestor) {
 			}
 
 			if !r.IsRunning() || !r.pool.IsRunning() {
-				return
-			}
-
-			blockParts, err := block.MakePartSet(types.BlockPartSizeBytes)
-			if err != nil {
-				// should not happen
-				r.Logger.Error("Failed to make part set. Halting blocksync", "height", block.Height, "err", err)
 				return
 			}
 

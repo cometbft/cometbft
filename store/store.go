@@ -133,12 +133,8 @@ func (bs *BlockStore) LoadBaseMeta() *types.BlockMeta {
 	return bs.LoadBlockMeta(bs.base)
 }
 
-// LoadBlockBytes returns the serialized block at the given height, reassembled
-// from its stored parts exactly as it was gossiped and committed. These are the
-// bytes the validators built the PartSetHeader over, so a node can recompute
-// that header from them even when the block's encoding is not canonical (for
-// example when it carried protobuf fields this version does not define). Returns
-// nil if no block is found. See cometbft/cometbft#5446.
+// LoadBlockBytes returns the block at the given height as the bytes it was committed as.
+// Returns nil if no block is found.
 func (bs *BlockStore) LoadBlockBytes(height int64) []byte {
 	blockMeta := bs.LoadBlockMeta(height)
 	if blockMeta == nil {

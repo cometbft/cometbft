@@ -275,8 +275,7 @@ func (pool *BlockPool) PeekTwoBlocks() (first, second *types.Block, firstParts *
 	defer pool.mtx.Unlock()
 
 	if r := pool.requesters[pool.height]; r != nil {
-		first = r.getBlock()
-		firstParts = r.getBlockParts()
+		first, firstParts = r.getBlock(), r.getBlockParts()
 		firstExtCommit = r.getExtendedCommit()
 	}
 	if r := pool.requesters[pool.height+1]; r != nil {
@@ -737,7 +736,7 @@ type bpRequester struct {
 	generation   uint64      // incremented each outer loop; protects against stale redo events; protected by mtx
 	redoPeers    []redoEvent // peers that need to be re-requested; protected by mtx
 	block        *types.Block
-	blockParts   *types.PartSet // part set rebuilt from the peer's block bytes; nil for a legacy peer
+	blockParts   *types.PartSet
 	extCommit    *types.ExtendedCommit
 }
 
@@ -800,8 +799,6 @@ func (bpr *bpRequester) getBlock() *types.Block {
 	return bpr.block
 }
 
-// getBlockParts returns the part set the peer's block bytes were rebuilt into,
-// or nil when the block came from a legacy peer that sent no block bytes.
 func (bpr *bpRequester) getBlockParts() *types.PartSet {
 	bpr.mtx.Lock()
 	defer bpr.mtx.Unlock()

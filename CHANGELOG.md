@@ -15,13 +15,8 @@
   ([\#6111](https://github.com/cometbft/cometbft/pull/6111))
 - `[abci/types]` support `ml_dsa_65` and `secp256k1eth` keys in `UpdateValidator` instead of panicking with "key type not supported"
   ([\#6207](https://github.com/cometbft/cometbft/pull/6207))
-- `[blocksync]` send the block as the exact bytes it was committed as and rebuild
-  the part set from them, instead of re-encoding the decoded block, so a node can
-  block sync past a block whose encoding is not canonical (for example one that
-  carried protobuf fields a newer proposer defined). Re-encoding produced a
-  different `PartSetHeader` than the commit signed, and the block-syncing node
-  rejected the block and stalled
-  ([\#5446](https://github.com/cometbft/cometbft/issues/5446))
+- `[blocksync]` send and verify a block as the bytes it was committed as, so that a node can sync past a block with an unknown protobuf field
+  ([\#6241](https://github.com/cometbft/cometbft/pull/6241))
 - `[cmd]` reject negative `--v` and `--n` counts in `cometbft testnet` with an error instead of panicking
   ([\#6139](https://github.com/cometbft/cometbft/pull/6139))
 - `[crypto/encoding]` encode bls12381 keys that a decoder returned, which are pointers, instead of rejecting them as unsupported

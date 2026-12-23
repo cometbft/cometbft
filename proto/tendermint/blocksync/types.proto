@@ -1,6 +1,7 @@
 syntax = "proto3";
 package tendermint.blocksync;
 
+import "gogoproto/gogo.proto";
 import "tendermint/types/block.proto";
 import "tendermint/types/types.proto";
 
@@ -18,15 +19,13 @@ message NoBlockResponse {
 
 // BlockResponse returns block to the requested
 message BlockResponse {
-  tendermint.types.Block block = 1;
+  // Kept in Go as the received bytes: the signed PartSetHeader covers them, and
+  // the encoding is not canonical.
+  tendermint.types.Block block = 1 [
+    (gogoproto.customtype) = "RawBlock",
+    (gogoproto.nullable) = false
+  ];
   tendermint.types.ExtendedCommit ext_commit = 2;
-  // block_bytes is the serialized block exactly as it was gossiped and
-  // committed, i.e. the bytes the validators built the PartSetHeader over.
-  // When set, the receiver rebuilds the part set from these bytes instead of
-  // re-encoding the decoded block, so the recomputed PartSetHeader matches the
-  // one the commit signed even when the encoding is not canonical. Senders that
-  // set it leave block empty. See cometbft/cometbft#5446.
-  bytes block_bytes = 3;
 }
 
 // StatusRequest requests the status of a peer.

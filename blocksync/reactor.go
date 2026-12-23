@@ -8,8 +8,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cosmos/gogoproto/proto"
-
 	"github.com/cometbft/cometbft/crypto"
 	"github.com/cometbft/cometbft/libs/log"
 	"github.com/cometbft/cometbft/p2p"
@@ -291,12 +289,8 @@ func (r *Reactor) RemovePeer(peer p2p.Peer, _ any) {
 // respondToPeer loads a block and sends it to the requesting peer,
 // if we have it. Otherwise, we'll respond saying we don't have it.
 func (r *Reactor) respondToPeer(msg *bcproto.BlockRequest, src p2p.Peer) {
-	// Send the block as the exact bytes it was committed as, reassembled from
-	// its stored parts. The requester rebuilds the part set from these bytes, so
-	// the recomputed PartSetHeader matches the one the commit signed even when
-	// the encoding is not canonical. See cometbft/cometbft#5446.
-	blockBytes := r.store.LoadBlockBytes(msg.Height)
-	if blockBytes == nil {
+	bl := r.store.LoadBlockBytes(msg.Height)
+	if bl == nil {
 		r.Logger.Info("Peer asking for a block we don't have", "src", src, "height", msg.Height)
 		src.TrySend(p2p.Envelope{
 			ChannelID: BlocksyncChannel,
@@ -324,41 +318,22 @@ func (r *Reactor) respondToPeer(msg *bcproto.BlockRequest, src p2p.Peer) {
 	src.TrySend(p2p.Envelope{
 		ChannelID: BlocksyncChannel,
 		Message: &bcproto.BlockResponse{
-			BlockBytes: blockBytes,
-			ExtCommit:  extCommit.ToProto(),
+			Block:     bl,
+			ExtCommit: extCommit.ToProto(),
 		},
 	})
 }
 
-func (r *Reactor) handlePeerResponse(msg *bcproto.BlockResponse, src p2p.Peer) {
-	// Prefer the raw block bytes when the peer provides them: decoding the block
-	// and rebuilding its part set from the same bytes reproduces the signed
-	// PartSetHeader even for a non-canonical encoding (cometbft/cometbft#5446).
-	// Fall back to the decoded block from an older peer that does not set them.
-	var (
-		bi         *types.Block
-		blockParts *types.PartSet
-		blockSize  int
-		err        error
-	)
-	if len(msg.BlockBytes) > 0 {
-		pbb := new(cmtproto.Block)
-		if err = proto.Unmarshal(msg.BlockBytes, pbb); err != nil {
-			r.Logger.Error("Peer sent us undecodable block bytes", "peer", src, "err", err)
-			r.stopPeerForError(src, err)
-			return
-		}
-		bi, err = types.BlockFromProto(pbb)
-		if err == nil {
-			blockParts = types.NewPartSetFromData(msg.BlockBytes, types.BlockPartSizeBytes)
-			blockSize = len(msg.BlockBytes)
-		}
-	} else {
-		bi, err = types.BlockFromProto(msg.Block)
-		if err == nil {
-			blockSize = msg.Block.Size()
-		}
+func decodeBlock(bz []byte) (*types.Block, error) {
+	pb := new(cmtproto.Block)
+	if err := pb.Unmarshal(bz); err != nil {
+		return nil, err
 	}
+	return types.BlockFromProto(pb)
+}
+
+func (r *Reactor) handlePeerResponse(msg *bcproto.BlockResponse, src p2p.Peer) {
+	bi, err := decodeBlock(msg.Block)
 	if err != nil {
 		r.Logger.Error("Peer sent us invalid block", "peer", src, "msg", msg, "err", err)
 		r.stopPeerForError(src, err)
@@ -375,7 +350,9 @@ func (r *Reactor) handlePeerResponse(msg *bcproto.BlockResponse, src p2p.Peer) {
 		}
 	}
 
-	if err := r.pool.AddBlock(src.ID(), bi, blockParts, extCommit, blockSize); err != nil {
+	// The part set must cover the bytes that the validators signed, not a new encoding of the block.
+	parts := types.NewPartSetFromData(msg.Block, types.BlockPartSizeBytes)
+	if err := r.pool.AddBlock(src.ID(), bi, parts, extCommit, len(msg.Block)); err != nil {
 		r.Logger.Error("Failed to add block", "peer", src, "err", err)
 	}
 }
@@ -646,28 +623,14 @@ FOR_LOOP:
 			// Try again quickly next loop.
 			didProcessCh <- struct{}{}
 
-			var err error
-			if firstParts == nil {
-				// A legacy peer (before cometbft/cometbft#5446) sent no block
-				// bytes, so the pool holds no part set. Rebuild it by re-encoding.
-				// This reproduces the committed PartSetHeader only when the
-				// block's encoding is canonical.
-				firstParts, err = first.MakePartSet(types.BlockPartSizeBytes)
-				if err != nil {
-					r.Logger.Error("Failed to make part set", "height", first.Height, "err", err.Error())
-					break FOR_LOOP
-				}
-			}
-
-			firstPartSetHeader := firstParts.Header()
-			firstID := types.BlockID{Hash: first.Hash(), PartSetHeader: firstPartSetHeader}
+			firstID := types.BlockID{Hash: first.Hash(), PartSetHeader: firstParts.Header()}
 
 			// vote extension validations
 			presentExtCommit := extCommit != nil
 			extensionsEnabled := state.ConsensusParams.ABCI.VoteExtensionsEnabled(first.Height)
 
 			if presentExtCommit != extensionsEnabled {
-				err = fmt.Errorf("non-nil extended commit must be received iff vote extensions are enabled for its height "+
+				err := fmt.Errorf("non-nil extended commit must be received iff vote extensions are enabled for its height "+
 					"(height %d, non-nil extended commit %t, extensions enabled %t)",
 					first.Height, presentExtCommit, extensionsEnabled,
 				)
@@ -676,7 +639,7 @@ FOR_LOOP:
 			}
 
 			// Fully verify second.LastCommit to ensure all signatures are valid.
-			err = state.Validators.VerifyCommit(chainID, firstID, first.Height, second.LastCommit)
+			err := state.Validators.VerifyCommit(chainID, firstID, first.Height, second.LastCommit)
 			if err != nil {
 				r.handleValidationFailure(first, second, err)
 				continue FOR_LOOP

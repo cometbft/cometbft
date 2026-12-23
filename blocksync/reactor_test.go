@@ -72,6 +72,7 @@ type reactorOpts struct {
 	corruptedBlock          int64
 	allAbsentExtCommitBlock int64
 	invalidExtCommitBlock   int64
+	unknownFieldBlock       int64
 	deterministicVoteTimes  bool
 }
 
@@ -92,6 +93,12 @@ func withAllAbsentExtCommitBlock(height int64) reactorOption {
 func withInvalidExtCommitBlock(height int64) reactorOption {
 	return func(o *reactorOpts) {
 		o.invalidExtCommitBlock = height
+	}
+}
+
+func withUnknownFieldBlock(height int64) reactorOption {
+	return func(o *reactorOpts) {
+		o.unknownFieldBlock = height
 	}
 }
 
@@ -174,6 +181,15 @@ func newReactor(
 
 		thisParts, err := thisBlock.MakePartSet(types.BlockPartSizeBytes)
 		require.NoError(t, err)
+		if blockHeight == options.unknownFieldBlock {
+			pb, err := thisBlock.ToProto()
+			require.NoError(t, err)
+			bz, err := pb.Marshal()
+			require.NoError(t, err)
+			// Field 99 with an empty value, which Block does not define.
+			bz = append(bz, 0x9a, 0x06, 0x00)
+			thisParts = types.NewPartSetFromData(bz, types.BlockPartSizeBytes)
+		}
 		blockID := types.BlockID{Hash: thisBlock.Hash(), PartSetHeader: thisParts.Header()}
 
 		voteTime := time.Now()
@@ -365,6 +381,38 @@ func TestBadBlockStopsPeer(t *testing.T) {
 	assert.True(t, lastReactorPair.reactor.Switch.Peers().Size() < len(reactorPairs)-1)
 }
 
+func TestSyncPastBlockWithUnknownField(t *testing.T) {
+	config = test.ResetTestRoot("blocksync_reactor_test")
+	defer os.RemoveAll(config.RootDir)
+	genDoc, privVals := genesisDocWithValsPowers([]int64{30})
+
+	const unknownFieldHeight, maxBlockHeight = 10, 20
+	server := newReactor(t, log.TestingLogger(), genDoc, privVals, maxBlockHeight, withUnknownFieldBlock(unknownFieldHeight))
+	syncing := newReactor(t, log.TestingLogger(), genDoc, privVals, 0)
+	pairs := []ReactorPair{server, syncing}
+
+	p2p.MakeConnectedSwitches(config.P2P, len(pairs), func(i int, s *p2p.Switch) *p2p.Switch {
+		// ByzantineReactor has its own Receive, so run the Reactor inside it.
+		s.AddReactor("BLOCKSYNC", pairs[i].reactor.Reactor)
+		return s
+	}, p2p.Connect2Switches)
+	defer func() {
+		for _, r := range pairs {
+			require.NoError(t, r.reactor.Stop())
+			require.NoError(t, r.app.Stop())
+		}
+	}()
+
+	require.Eventually(t, func() bool {
+		return syncing.reactor.store.Height() >= maxBlockHeight-1
+	}, 15*time.Second, 50*time.Millisecond)
+
+	require.Equal(t,
+		server.reactor.store.LoadBlockBytes(unknownFieldHeight),
+		syncing.reactor.store.LoadBlockBytes(unknownFieldHeight),
+	)
+}
+
 func TestCheckSwitchToConsensusLastHeightZero(t *testing.T) {
 	const maxBlockHeight = int64(45)
 
@@ -523,7 +571,7 @@ func TestFilterMsgBytes(t *testing.T) {
 	blockResponseBytes := func(t *testing.T) []byte {
 		return wireBytesFor(t, &bcproto.Message{
 			Sum: &bcproto.Message_BlockResponse{
-				BlockResponse: &bcproto.BlockResponse{Block: &cmtproto.Block{}},
+				BlockResponse: &bcproto.BlockResponse{Block: []byte{}},
 			},
 		})
 	}
@@ -761,10 +809,13 @@ func blockResponseBytesWithSigs(t *testing.T, commitSigs, extSigs int) []byte {
 		ext.ExtendedSignatures[i] = cmtproto.ExtendedCommitSig{BlockIdFlag: cmtproto.BlockIDFlagAbsent}
 	}
 
+	block, err := proto.Marshal(&cmtproto.Block{LastCommit: commit})
+	require.NoError(t, err)
+
 	msg := &bcproto.Message{
 		Sum: &bcproto.Message_BlockResponse{
 			BlockResponse: &bcproto.BlockResponse{
-				Block:     &cmtproto.Block{LastCommit: commit},
+				Block:     block,
 				ExtCommit: ext,
 			},
 		},
@@ -885,8 +936,8 @@ func (bcR *ByzantineReactor) respondToPeer(msg *bcproto.BlockRequest, src p2p.Pe
 	return src.TrySend(p2p.Envelope{
 		ChannelID: BlocksyncChannel,
 		Message: &bcproto.BlockResponse{
-			BlockBytes: bcR.store.LoadBlockBytes(msg.Height),
-			ExtCommit:  extCommit.ToProto(),
+			Block:     bcR.store.LoadBlockBytes(msg.Height),
+			ExtCommit: extCommit.ToProto(),
 		},
 	})
 }
@@ -906,30 +957,7 @@ func (bcR *ByzantineReactor) Receive(e p2p.Envelope) {
 	case *bcproto.BlockRequest:
 		bcR.respondToPeer(msg, e.Src)
 	case *bcproto.BlockResponse:
-		var (
-			bi         *types.Block
-			blockParts *types.PartSet
-			blockSize  int
-			err        error
-		)
-		if len(msg.BlockBytes) > 0 {
-			pbb := new(cmtproto.Block)
-			if err = proto.Unmarshal(msg.BlockBytes, pbb); err != nil {
-				bcR.Logger.Error("Peer sent us undecodable block bytes", "peer", e.Src, "err", err)
-				bcR.Switch.StopPeerForError(e.Src, err)
-				return
-			}
-			bi, err = types.BlockFromProto(pbb)
-			if err == nil {
-				blockParts = types.NewPartSetFromData(msg.BlockBytes, types.BlockPartSizeBytes)
-				blockSize = len(msg.BlockBytes)
-			}
-		} else {
-			bi, err = types.BlockFromProto(msg.Block)
-			if err == nil {
-				blockSize = msg.Block.Size()
-			}
-		}
+		bi, err := decodeBlock(msg.Block)
 		if err != nil {
 			bcR.Logger.Error("Peer sent us invalid block", "peer", e.Src, "msg", e.Message, "err", err)
 			bcR.Switch.StopPeerForError(e.Src, err)
@@ -937,6 +965,7 @@ func (bcR *ByzantineReactor) Receive(e p2p.Envelope) {
 		}
 		var extCommit *types.ExtendedCommit
 		if msg.ExtCommit != nil {
+			var err error
 			extCommit, err = types.ExtendedCommitFromProto(msg.ExtCommit)
 			if err != nil {
 				bcR.Logger.Error("failed to convert extended commit from proto",
@@ -947,7 +976,8 @@ func (bcR *ByzantineReactor) Receive(e p2p.Envelope) {
 			}
 		}
 
-		if err := bcR.pool.AddBlock(e.Src.ID(), bi, blockParts, extCommit, blockSize); err != nil {
+		parts := types.NewPartSetFromData(msg.Block, types.BlockPartSizeBytes)
+		if err := bcR.pool.AddBlock(e.Src.ID(), bi, parts, extCommit, len(msg.Block)); err != nil {
 			bcR.Logger.Error("failed to add block", "peer", e.Src, "err", err)
 		}
 	case *bcproto.StatusRequest:
@@ -1068,10 +1098,8 @@ func TestPeerNotDisconnectedOnLateBlockResponseAfterConsensusSwitch(t *testing.T
 	// Pool stopped (consensus switch). Simulate a late in-flight response by
 	// sending block 1 from the serving node — exercises the onReceive →
 	// FilterMsgBytes path in p2p/peer.go.
-	block := servingPair.reactor.store.LoadBlock(1)
-	require.NotNil(t, block)
-	bl, err := block.ToProto()
-	require.NoError(t, err)
+	bl := servingPair.reactor.store.LoadBlockBytes(1)
+	require.NotNil(t, bl)
 
 	peers := switches[1].Peers().Copy()
 	require.Len(t, peers, 1)

@@ -179,6 +179,70 @@ func TestLegacySaveAndLoadFinalizeBlock(t *testing.T) {
 	require.Equal(t, len(legacyABCIResponses.BeginBlock.Events), len(responseFinalizeBlock.Events))
 }
 
+// TestSaveAndLoadFinalizeBlockEmptyAppHash verifies that responses of an application that returns
+// an empty app hash are not mistaken for legacy ABCIResponses.
+func TestSaveAndLoadFinalizeBlockEmptyAppHash(t *testing.T) {
+	events := []abci.Event{{
+		Type:       "transfer",
+		Attributes: []abci.EventAttribute{{Key: "key", Value: "value"}},
+	}}
+	testCases := map[string]abci.ResponseFinalizeBlock{
+		"empty":   {},
+		"events":  {Events: events},
+		"results": {TxResults: []*abci.ExecTxResult{{}, {Code: 1, Data: []byte("data"), Log: "log"}}},
+		"events and results": {
+			Events:    events,
+			TxResults: []*abci.ExecTxResult{{Events: events}, {GasUsed: 1}},
+		},
+		"updates": {
+			ValidatorUpdates: []abci.ValidatorUpdate{{
+				PubKey: cmtcrypto.PublicKey{Sum: &cmtcrypto.PublicKey_Ed25519{Ed25519: make([]byte, 32)}},
+				Power:  10,
+			}},
+			ConsensusParamUpdates: &cmtproto.ConsensusParams{Block: &cmtproto.BlockParams{MaxBytes: 1, MaxGas: 1}},
+		},
+	}
+
+	for name, resp := range testCases {
+		for _, appHash := range [][]byte{nil, {}} {
+			t.Run(fmt.Sprintf("%s, nil app hash: %t", name, appHash == nil), func(t *testing.T) {
+				stateStore := sm.NewStore(dbm.NewMemDB(), sm.StoreOptions{})
+				saved := resp
+				saved.AppHash = appHash
+				require.NoError(t, stateStore.SaveFinalizeBlockResponse(1, &saved))
+
+				loaded, err := stateStore.LoadFinalizeBlockResponse(1)
+				require.NoError(t, err)
+				expected := resp
+				expected.AppHash = []byte{}
+				require.Equal(t, &expected, loaded)
+
+				last, err := stateStore.LoadLastFinalizeBlockResponse(1)
+				require.NoError(t, err)
+				require.Empty(t, last.AppHash)
+				require.Equal(t, sm.TxResultsHash(resp.TxResults), sm.TxResultsHash(last.TxResults))
+			})
+		}
+	}
+}
+
+// TestLoadFinalizeBlockEmptyAppHashNotWritten verifies that a response with events is loaded if it
+// was saved before empty app hashes were written explicitly.
+func TestLoadFinalizeBlockEmptyAppHashNotWritten(t *testing.T) {
+	db := dbm.NewMemDB()
+	resp := &abci.ResponseFinalizeBlock{
+		Events:    []abci.Event{{Type: "transfer"}},
+		TxResults: []*abci.ExecTxResult{{Data: []byte("data")}},
+	}
+	bz, err := resp.Marshal()
+	require.NoError(t, err)
+	require.NoError(t, db.Set(calcABCIResponsesKey(1), bz))
+
+	loaded, err := sm.NewStore(db, sm.StoreOptions{}).LoadFinalizeBlockResponse(1)
+	require.NoError(t, err)
+	require.Equal(t, resp, loaded)
+}
+
 // Generate a Legacy ABCIResponses with data for all fields.
 func newLegacyABCIResponses() cmtstate.LegacyABCIResponses {
 	eventAttr := abci.EventAttribute{

@@ -43,7 +43,7 @@
   ([\#PENDING](https://github.com/cometbft/cometbft/pull/PENDING))
 - `[state]` return the saved results from `/block_results` and `reindex-event` when the application
   returns an empty app hash, instead of dropping the transaction results or failing with an error
-  ([\#6179](https://github.com/cometbft/cometbft/issues/6179))
+  ([\#6243](https://github.com/cometbft/cometbft/pull/6243))
 - `[state]` keep the tightest bound when a `/tx_search` or `/block_search` query
   has several range conditions on the same key (e.g. `a.b > 10 AND a.b > 3`),
   instead of letting the last condition replace the earlier ones and widen the results

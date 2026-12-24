@@ -226,21 +226,36 @@ func TestSaveAndLoadFinalizeBlockEmptyAppHash(t *testing.T) {
 	}
 }
 
-// TestLoadFinalizeBlockEmptyAppHashNotWritten verifies that a response with events is loaded if it
-// was saved before empty app hashes were written explicitly.
+// TestLoadFinalizeBlockEmptyAppHashNotWritten verifies that responses are loaded if they were
+// saved before empty app hashes were written explicitly.
 func TestLoadFinalizeBlockEmptyAppHashNotWritten(t *testing.T) {
-	db := dbm.NewMemDB()
-	resp := &abci.ResponseFinalizeBlock{
-		Events:    []abci.Event{{Type: "transfer"}},
-		TxResults: []*abci.ExecTxResult{{Data: []byte("data")}},
+	events := []abci.Event{{Type: "transfer"}}
+	txResults := []*abci.ExecTxResult{{Data: []byte("data")}, {Code: 1, Log: "log"}}
+	testCases := map[string]abci.ResponseFinalizeBlock{
+		"empty":              {},
+		"events":             {Events: events},
+		"results":            {TxResults: txResults},
+		"events and results": {Events: events, TxResults: txResults},
 	}
-	bz, err := resp.Marshal()
-	require.NoError(t, err)
-	require.NoError(t, db.Set(calcABCIResponsesKey(1), bz))
 
-	loaded, err := sm.NewStore(db, sm.StoreOptions{}).LoadFinalizeBlockResponse(1)
-	require.NoError(t, err)
-	require.Equal(t, resp, loaded)
+	for name, resp := range testCases {
+		t.Run(name, func(t *testing.T) {
+			db, err := dbm.NewGoLevelDB("state", t.TempDir())
+			require.NoError(t, err)
+			defer db.Close()
+			bz, err := resp.Marshal()
+			require.NoError(t, err)
+			require.NoError(t, db.Set(calcABCIResponsesKey(1), bz))
+			stateStore := sm.NewStore(db, sm.StoreOptions{})
+
+			loaded, err := stateStore.LoadFinalizeBlockResponse(1)
+			require.NoError(t, err)
+			require.Equal(t, &resp, loaded)
+
+			_, err = stateStore.LoadFinalizeBlockResponse(2)
+			require.ErrorAs(t, err, &sm.ErrNoABCIResponsesForHeight{})
+		})
+	}
 }
 
 // Generate a Legacy ABCIResponses with data for all fields.

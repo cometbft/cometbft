@@ -426,7 +426,8 @@ func (store dbStore) LoadFinalizeBlockResponse(height int64) (*abci.ResponseFina
 	if err != nil {
 		return nil, err
 	}
-	if len(buf) == 0 {
+	// The record of a response without any data can be empty, so only nil means that there is none
+	if buf == nil {
 		return nil, ErrNoABCIResponsesForHeight{height}
 	}
 
@@ -446,15 +447,16 @@ func (store dbStore) LoadFinalizeBlockResponse(height int64) (*abci.ResponseFina
 		// The data might be of the legacy ABCI response type, so
 		// we try to unmarshal that
 		legacyResp := new(cmtstate.LegacyABCIResponses)
-		if err := legacyResp.Unmarshal(buf); err != nil {
-			if respErr == nil {
-				// Not a legacy response, so it is a ResponseFinalizeBlock that was saved
-				// before empty app hashes were written explicitly.
-				return resp, nil
-			}
+		legacyErr := legacyResp.Unmarshal(buf)
+		if respErr == nil && (legacyErr != nil || legacyResp.BeginBlock == nil) {
+			// Legacy responses always have a BeginBlock, so this is a ResponseFinalizeBlock
+			// that was saved before empty app hashes were written explicitly.
+			return resp, nil
+		}
+		if legacyErr != nil {
 			// only return an error, this method is only invoked through the `/block_results` not for state logic and
 			// some tests, so no need to exit cometbft if there's an error, just return it.
-			return nil, ErrABCIResponseCorruptedOrSpecChangeForHeight{Height: height, Err: err}
+			return nil, ErrABCIResponseCorruptedOrSpecChangeForHeight{Height: height, Err: legacyErr}
 		}
 		// The state store contains the old format. Migrate to
 		// the new ResponseFinalizeBlock format. Note that the

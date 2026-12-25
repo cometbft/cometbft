@@ -1,7 +1,6 @@
 package blocksync
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"sync"
@@ -67,12 +66,9 @@ func (p testPeer) simulateInput(input inputData) {
 		}
 	}
 	err := input.pool.AddBlock(input.request.PeerID, block, extCommit, 123)
-	// A slow second peer can deliver after the block was committed. A malicious
-	// peer can also finish an in-flight response after validation has removed
-	// and banned it. Neither case should stop this simulated peer.
-	if err != nil && !errors.Is(err, ErrAlreadyCommittedBlock) &&
-		(!p.malicious || !input.pool.IsPeerBanned(p.id) || !errors.Is(err, ErrUnexpectedBlockResponse)) {
-		require.NoError(input.t, err)
+	// A slow second peer can deliver after the block was committed.
+	if err != nil {
+		require.ErrorIs(input.t, err, ErrAlreadyCommittedBlock)
 	}
 	// TODO: uncommenting this creates a race which is detected by:
 	// https://github.com/golang/go/blob/2bd767b1022dd3254bcec469f0ee164024726486/src/testing/testing.go#L854-L856
@@ -452,9 +448,6 @@ func TestBlockPoolMaliciousNode(t *testing.T) {
 	for {
 		select {
 		case err := <-errorsCh:
-			if pool.IsPeerBanned(err.peerID) && errors.Is(err.err, ErrUnexpectedBlockResponse) {
-				continue
-			}
 			t.Error(err)
 		case request := <-requestsCh:
 			// Process request

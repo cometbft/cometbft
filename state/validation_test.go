@@ -548,3 +548,136 @@ func TestValidateBlockInvalidCommit(t *testing.T) {
 		require.Contains(t, err.Error(), "commit validator not found in validator set")
 	})
 }
+
+// makeCommitWithTimes signs a precommit from every validator in state.LastValidators
+// for the last block, with the given timestamps in validator index order.
+func makeCommitWithTimes(
+	t *testing.T,
+	state sm.State,
+	privVals map[string]types.PrivValidator,
+	times []time.Time,
+) *types.Commit {
+	t.Helper()
+	vals := state.LastValidators
+	require.Len(t, times, vals.Size())
+	sigs := make([]types.ExtendedCommitSig, vals.Size())
+	for i := 0; i < vals.Size(); i++ {
+		_, val := vals.GetByIndex(int32(i))
+		vote, err := types.MakeVote(
+			privVals[val.Address.String()],
+			chainID,
+			int32(i),
+			state.LastBlockHeight,
+			0,
+			cmtproto.PrecommitType,
+			state.LastBlockID,
+			times[i],
+		)
+		require.NoError(t, err)
+		sigs[i] = vote.ExtendedCommitSig()
+	}
+	ec := &types.ExtendedCommit{
+		Height:             state.LastBlockHeight,
+		BlockID:            state.LastBlockID,
+		ExtendedSignatures: sigs,
+	}
+	return ec.ToCommit()
+}
+
+// Blocks proposed by nodes that predate GHSA-xhmq-g59g-c4cv carry the pre-fix median.
+// Patched nodes must accept them, or they cannot replay the block an upgrade stopped
+// at, sync blocks built before the upgrade, or follow unpatched proposers during a
+// rolling upgrade. Four equal validators make the two rules disagree.
+func TestValidateBlockTimePreFixMedian(t *testing.T) {
+	proxyApp := newTestApp()
+	require.NoError(t, proxyApp.Start())
+	defer proxyApp.Stop() //nolint:errcheck // ignore for tests
+
+	state, stateDB, privVals := makeState(4, 1)
+	stateStore := sm.NewStore(stateDB, sm.StoreOptions{
+		DiscardABCIResponses: false,
+	})
+	mp := &mpmocks.Mempool{}
+	mp.On("Lock").Return()
+	mp.On("Unlock").Return()
+	mp.On("FlushAppConn", mock.Anything).Return(nil)
+	mp.On("Update",
+		mock.Anything,
+		mock.Anything,
+		mock.Anything,
+		mock.Anything,
+		mock.Anything,
+		mock.Anything).Return(nil)
+
+	blockExec := sm.NewBlockExecutor(
+		stateStore,
+		log.TestingLogger(),
+		proxyApp.Consensus(),
+		mp,
+		sm.EmptyEvidencePool{},
+		store.NewBlockStore(dbm.NewMemDB()),
+	)
+	lastCommit := &types.Commit{}
+	for height := int64(1); height < 3; height++ {
+		var lastExtCommit *types.ExtendedCommit
+		var err error
+		state, _, lastExtCommit, err = makeAndCommitGoodBlock(
+			state, height, lastCommit, state.Validators.GetProposer().Address, blockExec, privVals, nil)
+		require.NoError(t, err, "height %d", height)
+		lastCommit = lastExtCommit.ToCommit()
+	}
+
+	t.Run("block time matches the pre-fix median", func(t *testing.T) {
+		base := state.LastBlockTime.Add(time.Second)
+		commit := makeCommitWithTimes(t, state, privVals, []time.Time{
+			base, base.Add(time.Millisecond), base.Add(2 * time.Millisecond), base.Add(3 * time.Millisecond),
+		})
+
+		medianTime, err := sm.MedianTime(commit, state.LastValidators)
+		require.NoError(t, err)
+		legacyTime, err := sm.MedianTimeLegacy(commit, state.LastValidators)
+		require.NoError(t, err)
+		require.NotEqual(t, medianTime, legacyTime, "test needs a commit where the two rules disagree")
+
+		// Build a fresh block for each case: a block caches its hash and the
+		// executor skips a block it has already validated.
+		block, err := makeBlock(state, 3, commit)
+		require.NoError(t, err)
+		require.Equal(t, medianTime, block.Time, "proposers use the new median")
+		require.NoError(t, blockExec.ValidateBlock(state, block))
+
+		legacyBlock, err := makeBlock(state, 3, commit)
+		require.NoError(t, err)
+		legacyBlock.Time = legacyTime
+		require.NoError(t, blockExec.ValidateBlock(state, legacyBlock))
+
+		otherBlock, err := makeBlock(state, 3, commit)
+		require.NoError(t, err)
+		otherBlock.Time = base.Add(time.Second)
+		require.ErrorContains(t, blockExec.ValidateBlock(state, otherBlock), "invalid block time")
+	})
+
+	// The pre-fix median can select an old signed timestamp. Accepting the pre-fix
+	// median must not let such a time through: the block is rejected because its time
+	// does not advance, and the new median still gives a valid block.
+	t.Run("pre-fix median that does not advance is rejected", func(t *testing.T) {
+		base := state.LastBlockTime.Add(time.Second)
+		old := state.LastBlockTime.Add(-time.Hour)
+		commit := makeCommitWithTimes(t, state, privVals, []time.Time{
+			old, old.Add(time.Millisecond), base, base.Add(time.Millisecond),
+		})
+
+		legacyTime, err := sm.MedianTimeLegacy(commit, state.LastValidators)
+		require.NoError(t, err)
+		require.True(t, legacyTime.Before(state.LastBlockTime))
+
+		block, err := makeBlock(state, 3, commit)
+		require.NoError(t, err)
+		require.NoError(t, blockExec.ValidateBlock(state, block))
+
+		legacyBlock, err := makeBlock(state, 3, commit)
+		require.NoError(t, err)
+		legacyBlock.Time = legacyTime
+		require.ErrorContains(t, blockExec.ValidateBlock(state, legacyBlock), "not greater than last block time")
+	})
+}

@@ -61,8 +61,8 @@ func PubKeyToProto(k crypto.PubKey) (pc.PublicKey, error) {
 				Secp256K1: k,
 			},
 		}
-	case bls12381.PubKey:
-		if !bls12381.Enabled {
+	case bls12381.PubKey, *bls12381.PubKey:
+		if p, ok := k.(*bls12381.PubKey); !bls12381.Enabled || (ok && p == nil) {
 			return kp, ErrUnsupportedKey{Key: k}
 		}
 

@@ -417,6 +417,16 @@ func TestPEXReactorDialsPeerUpToMaxAttemptsInSeedMode(t *testing.T) {
 	assert.False(t, book.HasAddress(addr))
 }
 
+type flushStopPeer struct {
+	p2p.Peer
+	flushed chan struct{}
+}
+
+func (p *flushStopPeer) FlushStop() {
+	p.Peer.FlushStop()
+	close(p.flushed)
+}
+
 // Regression test for https://github.com/tendermint/tendermint/issues/3231.
 func TestPEXReactorSeedModeFlushStop(t *testing.T) {
 	book := NewAddrBook(filepath.Join(t.TempDir(), "addrbook.json"), false)
@@ -441,15 +451,23 @@ func TestPEXReactorSeedModeFlushStop(t *testing.T) {
 		book.(*addrBook).Wait()
 	})
 
-	peer := switches[0].Peers().Get(switches[1].NodeInfo().ID())
-	require.NotNil(t, peer)
-	require.False(t, peer.IsOutbound())
+	inbound := switches[0].Peers().Get(switches[1].NodeInfo().ID())
+	require.NotNil(t, inbound)
+	require.False(t, inbound.IsOutbound())
+	peer := &flushStopPeer{Peer: inbound, flushed: make(chan struct{})}
 
 	// Receive launches FlushStop in a goroutine. Race it with Stop on the
 	// same peer, even if the seed has already removed it from the switch.
 	seed.Receive(p2p.Envelope{ChannelID: PexChannel, Src: peer, Message: &tmp2p.PexRequest{}})
 	if err := peer.Stop(); err != nil {
 		require.ErrorIs(t, err, service.ErrAlreadyStopped)
+	}
+
+	// Wait only after Stop so neither shutdown path has to go first.
+	select {
+	case <-peer.flushed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("seed did not complete FlushStop")
 	}
 }
 

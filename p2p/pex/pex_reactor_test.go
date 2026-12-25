@@ -14,6 +14,7 @@ import (
 
 	"github.com/cometbft/cometbft/config"
 	"github.com/cometbft/cometbft/libs/log"
+	"github.com/cometbft/cometbft/libs/service"
 	"github.com/cometbft/cometbft/p2p"
 	"github.com/cometbft/cometbft/p2p/mock"
 	tmp2p "github.com/cometbft/cometbft/proto/tendermint/p2p"
@@ -416,80 +417,57 @@ func TestPEXReactorDialsPeerUpToMaxAttemptsInSeedMode(t *testing.T) {
 	assert.False(t, book.HasAddress(addr))
 }
 
-// connect a peer to a seed, wait a bit, then stop it.
-// this should give it time to request addrs and for the seed
-// to call FlushStop, and allows us to test calling Stop concurrently
-// with FlushStop. Before a fix, this non-deterministically reproduced
-// https://github.com/tendermint/tendermint/issues/3231.
+type flushStopPeer struct {
+	p2p.Peer
+	flushed chan struct{}
+}
+
+func (p *flushStopPeer) FlushStop() {
+	p.Peer.FlushStop()
+	close(p.flushed)
+}
+
+// Regression test for https://github.com/tendermint/tendermint/issues/3231.
 func TestPEXReactorSeedModeFlushStop(t *testing.T) {
-	N := 2
-	switches := make([]*p2p.Switch, N)
+	book := NewAddrBook(filepath.Join(t.TempDir(), "addrbook.json"), false)
+	seed := NewReactor(book, &ReactorConfig{SeedMode: true})
 
-	// directory to store address books
-	dir, err := os.MkdirTemp("", "pex_reactor")
-	require.Nil(t, err)
-	defer os.RemoveAll(dir)
-
-	books := make([]AddrBook, N)
-	logger := log.TestingLogger()
-
-	// create switches
-	for i := 0; i < N; i++ {
-		switches[i] = p2p.MakeSwitch(cfg, i, func(i int, sw *p2p.Switch) *p2p.Switch {
-			books[i] = NewAddrBook(filepath.Join(dir, fmt.Sprintf("addrbook%d.json", i)), false)
-			books[i].SetLogger(logger.With("pex", i))
-			sw.SetAddrBook(books[i])
-
-			sw.SetLogger(logger.With("pex", i))
-
-			config := &ReactorConfig{}
-			if i == 0 {
-				// first one is a seed node
-				config = &ReactorConfig{SeedMode: true}
-			}
-			r := NewReactor(books[i], config)
-			r.SetLogger(logger.With("pex", i))
-			r.SetEnsurePeersPeriod(250 * time.Millisecond)
-			sw.AddReactor("pex", r)
-
-			return sw
-		})
-	}
-
-	for _, sw := range switches {
-		err := sw.Start() // start switch and reactors
-		require.Nil(t, err)
-	}
-
-	reactor := switches[0].Reactors()["pex"].(*Reactor)
-	peerID := switches[1].NodeInfo().ID()
-
-	err = switches[1].DialPeerWithAddress(switches[0].NetAddress())
-	assert.NoError(t, err)
-
-	// sleep up to a second while waiting for the peer to send us a message.
-	// this isn't perfect since it's possible the peer sends us a msg and we FlushStop
-	// before this loop catches it. but non-deterministically it works pretty well.
-	for i := 0; i < 1000; i++ {
-		v := reactor.lastReceivedRequests.Get(string(peerID))
-		if v != nil {
-			break
+	// A passive remote lets us capture the inbound peer before the PEX request.
+	remote := mock.NewReactor()
+	remote.Channels = seed.GetChannels()
+	switches := p2p.MakeConnectedSwitches(cfg, 2, func(i int, sw *p2p.Switch) *p2p.Switch {
+		if i == 0 {
+			sw.SetAddrBook(book)
+			sw.AddReactor("pex", seed)
+		} else {
+			sw.AddReactor("pex", remote)
 		}
-		time.Sleep(time.Millisecond)
+		return sw
+	}, p2p.Connect2Switches)
+	t.Cleanup(func() {
+		for _, sw := range switches {
+			assert.NoError(t, sw.Stop())
+		}
+		book.(*addrBook).Wait()
+	})
+
+	inbound := switches[0].Peers().Get(switches[1].NodeInfo().ID())
+	require.NotNil(t, inbound)
+	require.False(t, inbound.IsOutbound())
+	peer := &flushStopPeer{Peer: inbound, flushed: make(chan struct{})}
+
+	// Receive launches FlushStop in a goroutine. Race it with Stop on the
+	// same peer, even if the seed has already removed it from the switch.
+	seed.Receive(p2p.Envelope{ChannelID: PexChannel, Src: peer, Message: &tmp2p.PexRequest{}})
+	if err := peer.Stop(); err != nil {
+		require.ErrorIs(t, err, service.ErrAlreadyStopped)
 	}
 
-	// by now the FlushStop should have happened. Try stopping the peer.
-	// it should be safe to do this.
-	peers := switches[0].Peers().Copy()
-	for _, peer := range peers {
-		err := peer.Stop()
-		require.NoError(t, err)
-	}
-
-	// stop the switches
-	for _, s := range switches {
-		err := s.Stop()
-		require.NoError(t, err)
+	// Wait only after Stop so neither shutdown path has to go first.
+	select {
+	case <-peer.flushed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("seed did not complete FlushStop")
 	}
 }
 

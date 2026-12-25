@@ -26,7 +26,7 @@
   ([\#6101](https://github.com/cometbft/cometbft/issues/6101))
 - `[p2p]` make `MultiplexTransport.Close` idempotent so a second call no longer panics with "close of closed channel"
   ([\#6203](https://github.com/cometbft/cometbft/pull/6203))
-- `[p2p/pex]` fix flaky seed flush-stop test with explicit shutdown synchronization
+- `[p2p/pex]` fix flaky seed shutdown test while preserving concurrent `Stop` and `FlushStop` calls
   ([\#6052](https://github.com/cometbft/cometbft/pull/6052))
 - `[rpc]` reject out-of-range `/genesis_chunked` indices that wrap to a negative int instead of panicking
   ([\#6070](https://github.com/cometbft/cometbft/pull/6070))

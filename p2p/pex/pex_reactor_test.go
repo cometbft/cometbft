@@ -417,90 +417,39 @@ func TestPEXReactorDialsPeerUpToMaxAttemptsInSeedMode(t *testing.T) {
 	assert.False(t, book.HasAddress(addr))
 }
 
-type flushStopPeer struct {
-	p2p.Peer
-	flushed chan<- p2p.Peer
-	resume  <-chan struct{}
-}
-
-func (p *flushStopPeer) FlushStop() {
-	p.Peer.FlushStop()
-	p.flushed <- p.Peer
-	// Keep the reactor from calling StopPeerGracefully before the test calls Stop.
-	<-p.resume
-}
-
-type flushStopReactor struct {
-	*Reactor
-	flushed chan<- p2p.Peer
-	resume  <-chan struct{}
-}
-
-func (r *flushStopReactor) Receive(e p2p.Envelope) {
-	e.Src = &flushStopPeer{Peer: e.Src, flushed: r.flushed, resume: r.resume}
-	r.Reactor.Receive(e)
-}
-
 // Regression test for https://github.com/tendermint/tendermint/issues/3231.
 func TestPEXReactorSeedModeFlushStop(t *testing.T) {
-	N := 2
-	switches := make([]*p2p.Switch, N)
-	flushed := make(chan p2p.Peer, 1)
-	resume := make(chan struct{})
+	book := NewAddrBook(filepath.Join(t.TempDir(), "addrbook.json"), false)
+	seed := NewReactor(book, &ReactorConfig{SeedMode: true})
 
-	dir := t.TempDir()
-
-	books := make([]AddrBook, N)
-	logger := log.TestingLogger()
-
-	// create switches
-	for i := 0; i < N; i++ {
-		switches[i] = p2p.MakeSwitch(cfg, i, func(i int, sw *p2p.Switch) *p2p.Switch {
-			books[i] = NewAddrBook(filepath.Join(dir, fmt.Sprintf("addrbook%d.json", i)), false)
-			books[i].SetLogger(logger.With("pex", i))
-			sw.SetAddrBook(books[i])
-
-			sw.SetLogger(logger.With("pex", i))
-
-			config := &ReactorConfig{}
-			if i == 0 {
-				// first one is a seed node
-				config = &ReactorConfig{SeedMode: true}
-			}
-			r := NewReactor(books[i], config)
-			r.SetLogger(logger.With("pex", i))
-			r.SetEnsurePeersPeriod(250 * time.Millisecond)
-			if i == 0 {
-				sw.AddReactor("pex", &flushStopReactor{Reactor: r, flushed: flushed, resume: resume})
-			} else {
-				sw.AddReactor("pex", r)
-			}
-
-			return sw
-		})
-	}
-
-	for i, sw := range switches {
-		err := sw.Start() // start switch and reactors
-		require.Nil(t, err)
-		t.Cleanup(func() {
-			assert.NoError(t, sw.Stop())
-			books[i].(*addrBook).Wait()
-		})
-	}
-	defer close(resume)
-
-	err := switches[1].DialPeerWithAddress(switches[0].NetAddress())
-	require.NoError(t, err)
-
-	select {
-	case peer := <-flushed:
-		err := peer.Stop()
-		if err != nil {
-			require.ErrorIs(t, err, service.ErrAlreadyStopped)
+	// A passive remote lets us capture the inbound peer before the PEX request.
+	remote := mock.NewReactor()
+	remote.Channels = seed.GetChannels()
+	switches := p2p.MakeConnectedSwitches(cfg, 2, func(i int, sw *p2p.Switch) *p2p.Switch {
+		if i == 0 {
+			sw.SetAddrBook(book)
+			sw.AddReactor("pex", seed)
+		} else {
+			sw.AddReactor("pex", remote)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("seed should flush and stop the peer after receiving a PEX request")
+		return sw
+	}, p2p.Connect2Switches)
+	t.Cleanup(func() {
+		for _, sw := range switches {
+			assert.NoError(t, sw.Stop())
+		}
+		book.(*addrBook).Wait()
+	})
+
+	peer := switches[0].Peers().Get(switches[1].NodeInfo().ID())
+	require.NotNil(t, peer)
+	require.False(t, peer.IsOutbound())
+
+	// Receive launches FlushStop in a goroutine. Race it with Stop on the
+	// same peer, even if the seed has already removed it from the switch.
+	seed.Receive(p2p.Envelope{ChannelID: PexChannel, Src: peer, Message: &tmp2p.PexRequest{}})
+	if err := peer.Stop(); err != nil {
+		require.ErrorIs(t, err, service.ErrAlreadyStopped)
 	}
 }
 

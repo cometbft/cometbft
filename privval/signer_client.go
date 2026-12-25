@@ -1,8 +1,11 @@
 package privval
 
 import (
+	"bytes"
 	"fmt"
 	"time"
+
+	"github.com/cosmos/gogoproto/proto"
 
 	"github.com/cometbft/cometbft/crypto"
 	cmterrors "github.com/cometbft/cometbft/types/errors"
@@ -108,9 +111,34 @@ func (sc *SignerClient) SignVote(chainID string, vote *cmtproto.Vote) error {
 	if resp.Error != nil {
 		return &RemoteSignerError{Code: int(resp.Error.Code), Description: resp.Error.Description}
 	}
+	if err := checkSignedVote(vote, &resp.Vote); err != nil {
+		return err
+	}
 
 	*vote = resp.Vote
 
+	return nil
+}
+
+// checkSignedVote rejects a signed vote that is not the vote we asked to have
+// signed. The signer may only fill in the signatures, and replace the
+// timestamp: a FilePV that already signed this height/round/step before
+// crashing returns its earlier signature together with the timestamp it was
+// made over.
+func checkSignedVote(sent, signed *cmtproto.Vote) error {
+	switch {
+	case signed.Type != sent.Type,
+		signed.Height != sent.Height,
+		signed.Round != sent.Round,
+		signed.ValidatorIndex != sent.ValidatorIndex,
+		!bytes.Equal(signed.ValidatorAddress, sent.ValidatorAddress),
+		!bytes.Equal(signed.Extension, sent.Extension),
+		!proto.Equal(&signed.BlockID, &sent.BlockID):
+		return fmt.Errorf("%w: sent %v/%v/%v for block %X, got %v/%v/%v for block %X",
+			ErrSignedMsgMismatch,
+			sent.Height, sent.Round, sent.Type, sent.BlockID.Hash,
+			signed.Height, signed.Round, signed.Type, signed.BlockID.Hash)
+	}
 	return nil
 }
 
@@ -130,8 +158,29 @@ func (sc *SignerClient) SignProposal(chainID string, proposal *cmtproto.Proposal
 	if resp.Error != nil {
 		return &RemoteSignerError{Code: int(resp.Error.Code), Description: resp.Error.Description}
 	}
+	if err := checkSignedProposal(proposal, &resp.Proposal); err != nil {
+		return err
+	}
 
 	*proposal = resp.Proposal
 
+	return nil
+}
+
+// checkSignedProposal rejects a signed proposal that is not the proposal we
+// asked to have signed. As in checkSignedVote, only the signature and the
+// timestamp may come back changed.
+func checkSignedProposal(sent, signed *cmtproto.Proposal) error {
+	switch {
+	case signed.Type != sent.Type,
+		signed.Height != sent.Height,
+		signed.Round != sent.Round,
+		signed.PolRound != sent.PolRound,
+		!proto.Equal(&signed.BlockID, &sent.BlockID):
+		return fmt.Errorf("%w: sent %v/%v/%v for block %X, got %v/%v/%v for block %X",
+			ErrSignedMsgMismatch,
+			sent.Height, sent.Round, sent.PolRound, sent.BlockID.Hash,
+			signed.Height, signed.Round, signed.PolRound, signed.BlockID.Hash)
+	}
 	return nil
 }

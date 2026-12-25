@@ -26,6 +26,10 @@
   ([\#6101](https://github.com/cometbft/cometbft/issues/6101))
 - `[p2p]` make `MultiplexTransport.Close` idempotent so a second call no longer panics with "close of closed channel"
   ([\#6203](https://github.com/cometbft/cometbft/pull/6203))
+- `[privval]` reject a remote signer response that names a different height, round, block or
+  validator than the vote or proposal the node asked it to sign, instead of adopting it as the
+  node's own vote
+  ([\#PENDING](https://github.com/cometbft/cometbft/pull/PENDING))
 - `[rpc]` reject out-of-range `/genesis_chunked` indices that wrap to a negative int instead of panicking
   ([\#6070](https://github.com/cometbft/cometbft/pull/6070))
 - `[lp2p]` size the system-wide connection limit in custom limits mode from `max_peers` instead of `max_peer_streams`

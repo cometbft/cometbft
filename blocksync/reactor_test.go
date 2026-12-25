@@ -1,6 +1,8 @@
 package blocksync
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
@@ -21,6 +23,7 @@ import (
 
 	abci "github.com/cometbft/cometbft/abci/types"
 	cfg "github.com/cometbft/cometbft/config"
+	"github.com/cometbft/cometbft/crypto"
 	"github.com/cometbft/cometbft/internal/test"
 	"github.com/cometbft/cometbft/libs/log"
 	mpmocks "github.com/cometbft/cometbft/mempool/mocks"
@@ -509,6 +512,45 @@ func mockPeer(id p2p.ID) *p2pmocks.Peer {
 	p := &p2pmocks.Peer{}
 	p.On("ID").Return(id).Maybe()
 	return p
+}
+
+func TestHandlePeerResponseLogLevel(t *testing.T) {
+	block := types.MakeBlock(1, nil, &types.Commit{}, nil)
+	block.ProposerAddress = make([]byte, crypto.AddressSize)
+	pb, err := block.ToProto()
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name      string
+		committed bool
+		wantLevel string
+	}{
+		{"already committed block", true, "debug"},
+		{"block from unexpected peer", false, "error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newFilterReactor(t, true)
+			seedRequester(r, 1, "fast")
+			if tc.committed {
+				require.NoError(t, r.pool.AddBlock("fast", block, nil, pb.Size()))
+				r.pool.PopRequest()
+			}
+
+			var buf bytes.Buffer
+			r.Logger = log.NewTMJSONLoggerNoTS(&buf)
+			peer := mockPeer("slow")
+			peer.On("String").Return("slow").Maybe()
+			r.handlePeerResponse(&bcproto.BlockResponse{Block: pb}, peer)
+
+			if tc.wantLevel == "debug" && !log.LogDebug {
+				require.Empty(t, buf.String())
+				return
+			}
+			var entry struct{ Level string }
+			require.NoError(t, json.Unmarshal(buf.Bytes(), &entry))
+			require.Equal(t, tc.wantLevel, entry.Level)
+		})
+	}
 }
 
 func TestFilterMsgBytes(t *testing.T) {

@@ -83,6 +83,11 @@
 
 ### API-BREAKING
 
+- `[consensus]` move the WAL fixture generator into test-only code, removing
+  `WALGenerateNBlocks` and `WALWithNBlocks` from the production Go API and
+  excluding their test dependencies from production consensus builds
+  ([\#6244](https://github.com/cometbft/cometbft/issues/6244))
+
 ## v0.40.0
 
 *July 27, 2026*

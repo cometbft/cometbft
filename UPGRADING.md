@@ -2,6 +2,16 @@
 
 This guide provides instructions for upgrading to specific versions of CometBFT.
 
+## Unreleased
+
+### Go API
+
+`consensus.WALGenerateNBlocks` and `consensus.WALWithNBlocks` are now compiled
+only for CometBFT's own consensus tests. Downstream test suites importing these
+helpers must maintain their own WAL fixture generator. Production consensus
+builds no longer include `internal/test` or `privval` through these fixtures.
+The WAL format is unchanged.
+
 ## v0.38.13
 
 It is recommended that CometBFT be built with Go v1.22+ since v1.21 is no longer

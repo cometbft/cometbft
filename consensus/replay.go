@@ -387,19 +387,14 @@ func (h *Handshaker) ReplayBlocksWithContext(
 	case storeBlockHeight < appBlockHeight:
 		// the app should never be ahead of the store (but this is under app's control)
 		return appHash, sm.ErrAppBlockHeightTooHigh{CoreHeight: storeBlockHeight, AppHeight: appBlockHeight}
+	}
 
-	case storeBlockHeight < stateBlockHeight:
-		// the state should never be ahead of the store (this is under CometBFT's control)
-		panic(fmt.Sprintf("StateBlockHeight (%d) > StoreBlockHeight (%d)", stateBlockHeight, storeBlockHeight))
-
-	case storeBlockHeight > stateBlockHeight+1:
-		// store should be at most one ahead of the state (this is under CometBFT's control)
-		panic(fmt.Sprintf("StoreBlockHeight (%d) > StateBlockHeight + 1 (%d)", storeBlockHeight, stateBlockHeight+1))
+	nextBlockHeight := stateBlockHeight + 1
+	if stateBlockHeight == 0 {
+		nextBlockHeight = state.InitialHeight
 	}
 
 	var err error
-	// Now either store is equal to state, or one ahead.
-	// For each, consider all cases of where the app could be, given app <= store
 	switch storeBlockHeight {
 	case stateBlockHeight:
 		// CometBFT ran Commit and saved the state.
@@ -413,7 +408,7 @@ func (h *Handshaker) ReplayBlocksWithContext(
 			return appHash, nil
 		}
 
-	case stateBlockHeight + 1:
+	case nextBlockHeight:
 		// We saved the block in the store but haven't updated the state,
 		// so we'll need to replay a block using the WAL.
 		switch {
@@ -450,6 +445,9 @@ func (h *Handshaker) ReplayBlocksWithContext(
 			return state.AppHash, err
 		}
 
+	default:
+		panic(fmt.Sprintf("StoreBlockHeight (%d) must equal StateBlockHeight (%d) or the next block height (%d)",
+			storeBlockHeight, stateBlockHeight, nextBlockHeight))
 	}
 
 	panic(fmt.Sprintf("uncovered case! appHeight: %d, storeHeight: %d, stateHeight: %d",

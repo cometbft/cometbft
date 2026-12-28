@@ -12,11 +12,22 @@ func TxPreCheck(state State) mempl.PreCheckFunc {
 	if maxBytes == -1 {
 		maxBytes = int64(types.MaxBlockSizeBytes)
 	}
-	maxDataBytes := types.MaxDataBytesNoEvidence(
-		maxBytes,
-		state.Validators.Size(),
-	)
+	maxDataBytes := types.MaxDataBytesNoEvidenceForCommit(maxBytes, maxNextCommitBytes(state))
 	return mempl.PreCheckMaxBytes(maxDataBytes)
+}
+
+// maxNextCommitBytes returns the largest commit that a block built on state, or
+// on one of the next states, can carry. The next block carries the commit of
+// LastValidators; the blocks after it carry the commits of Validators and
+// NextValidators. Each commit is sized by the key types its validators sign
+// with. The mempool filter is rebuilt after every block, so these three sets
+// cover a transaction that waits for a later block.
+func maxNextCommitBytes(state State) int64 {
+	var maxBytes int64
+	for _, vals := range []*types.ValidatorSet{state.LastValidators, state.Validators, state.NextValidators} {
+		maxBytes = max(maxBytes, types.MaxCommitBytesForValidators(vals))
+	}
+	return maxBytes
 }
 
 // TxPostCheck returns a function to filter transactions after processing.

@@ -875,9 +875,8 @@ func TestPrepareProposalErrorOnTooManyTxs(t *testing.T) {
 	evpool := &mocks.EvidencePool{}
 	evpool.On("PendingEvidence", mock.Anything).Return([]types.Evidence{}, int64(0))
 
-	const nValidators = 1
 	var bytesPerTx int64 = 3
-	maxDataBytes := types.MaxDataBytes(state.ConsensusParams.Block.MaxBytes, 0, nValidators)
+	maxDataBytes := types.MaxDataBytesForCommit(state.ConsensusParams.Block.MaxBytes, 0, types.MaxCommitBytesForValidators(state.LastValidators))
 	txs := test.MakeNTxs(height, maxDataBytes/bytesPerTx+2) // +2 so that tx don't fit
 	mp := &mpmocks.Mempool{}
 	mp.On("ReapMaxBytesMaxGas", mock.Anything, mock.Anything).Return(txs)
@@ -922,10 +921,10 @@ func TestPrepareProposalCountSerializationOverhead(t *testing.T) {
 	state, stateDB, privVals := makeState(1, height)
 	// limit max block size
 	var bytesPerTx int64 = 4
-	const nValidators = 1
-	nonDataSize := 5000 - types.MaxDataBytes(5000, 0, nValidators)
+	commitBytes := types.MaxCommitBytesForValidators(state.LastValidators)
+	nonDataSize := 5000 - types.MaxDataBytesForCommit(5000, 0, commitBytes)
 	state.ConsensusParams.Block.MaxBytes = bytesPerTx*1024 + nonDataSize
-	maxDataBytes := types.MaxDataBytes(state.ConsensusParams.Block.MaxBytes, 0, nValidators)
+	maxDataBytes := types.MaxDataBytesForCommit(state.ConsensusParams.Block.MaxBytes, 0, commitBytes)
 
 	stateStore := sm.NewStore(stateDB, sm.StoreOptions{
 		DiscardABCIResponses: false,
@@ -1240,4 +1239,128 @@ func makeBlockID(hash []byte, partSetSize uint32, partSetHash []byte) types.Bloc
 			Hash:  psH,
 		},
 	}
+}
+
+// ed25519CommitSigReserve is what a commit reserves for one validator with an
+// ed25519 key: the signature, 46 bytes for the rest of the commit sig, and 3
+// bytes of framing.
+const ed25519CommitSigReserve = ed25519.SignatureSize + 46 + 3
+
+// newProposalBlockExecutor returns a block executor whose mempool returns txs
+// for maxTxBytes and whose app proposes the txs it gets.
+func newProposalBlockExecutor(t *testing.T, stateDB dbm.DB, maxTxBytes int64, txs types.Txs) (*sm.BlockExecutor, *mpmocks.Mempool) {
+	t.Helper()
+	stateStore := sm.NewStore(stateDB, sm.StoreOptions{DiscardABCIResponses: false})
+
+	evpool := &mocks.EvidencePool{}
+	evpool.On("PendingEvidence", mock.Anything).Return([]types.Evidence{}, int64(0))
+
+	mp := &mpmocks.Mempool{}
+	mp.On("ReapMaxBytesMaxGas", maxTxBytes, mock.Anything).Return(txs)
+
+	app := &abcimocks.Application{}
+	app.On("PrepareProposal", mock.Anything, mock.MatchedBy(func(req *abci.RequestPrepareProposal) bool {
+		return req.MaxTxBytes == maxTxBytes
+	})).Return(&abci.ResponsePrepareProposal{Txs: txs.ToSliceOfBytes()}, nil)
+
+	cc := proxy.NewLocalClientCreator(app)
+	proxyApp := proxy.NewAppConns(cc, proxy.NopMetrics())
+	require.NoError(t, proxyApp.Start())
+	t.Cleanup(func() { _ = proxyApp.Stop() })
+
+	return sm.NewBlockExecutor(
+		stateStore,
+		log.NewNopLogger(),
+		proxyApp.Consensus(),
+		mp,
+		evpool,
+		store.NewBlockStore(dbm.NewMemDB()),
+	), mp
+}
+
+// Regression for #6180: a proposer on a chain whose validators use ed25519
+// keys must not reserve ML-DSA-65-sized commit signatures. With 125 validators
+// and Block.MaxBytes 200000 (the cosmoshub-4 genesis values),
+// CreateProposalBlock used to panic with "Negative MaxDataBytes".
+func TestCreateProposalBlockReservesCommitForValidatorKeyTypes(t *testing.T) {
+	const (
+		height      = 2
+		nValidators = 125
+		maxBytes    = 200000
+	)
+	state, stateDB, privVals := makeState(nValidators, height)
+	state.ConsensusParams.Block.MaxBytes = maxBytes
+	// Allowing ml_dsa_65 does not change the reserve while no validator uses it.
+	state.ConsensusParams.Validator.PubKeyTypes = []string{types.ABCIPubKeyTypeEd25519, types.ABCIPubKeyTypeMlDsa65}
+
+	wantMaxTxBytes := maxBytes - types.MaxOverheadForBlock - types.MaxHeaderBytes -
+		types.MaxCommitOverheadBytes - nValidators*ed25519CommitSigReserve
+	blockExec, mp := newProposalBlockExecutor(t, stateDB, wantMaxTxBytes, types.Txs{})
+
+	pa, _ := state.Validators.GetByIndex(0)
+	commit, _, err := makeValidCommit(height-1, types.BlockID{}, state.LastValidators, privVals)
+	require.NoError(t, err)
+
+	var block *types.Block
+	require.NotPanics(t, func() {
+		block, err = blockExec.CreateProposalBlock(t.Context(), height, state, commit, pa)
+	})
+	require.NoError(t, err)
+	require.NotNil(t, block)
+	mp.AssertExpectations(t)
+}
+
+// The commit in a block is signed by the last validator set, which can be
+// larger than the current one. A proposer that fills the block with txs must
+// still produce a block within Block.MaxBytes, which other validators enforce
+// on the proposal's parts.
+func TestCreateProposalBlockFullBlockFitsMaxBytesWhenValidatorSetShrinks(t *testing.T) {
+	const (
+		height    = 2
+		nLastVals = 125
+		nVals     = 100
+		maxBytes  = 200000
+	)
+	state, stateDB, privVals := makeState(nLastVals, height)
+	state.ConsensusParams.Block.MaxBytes = maxBytes
+	// The set shrinks at this height: the last 25 validators left.
+	state.Validators = types.NewValidatorSet(state.LastValidators.Copy().Validators[:nVals])
+	require.Equal(t, nLastVals, state.LastValidators.Size())
+	require.Equal(t, nVals, state.Validators.Size())
+
+	// The mempool returns one tx that fills whatever data budget the proposer
+	// asks for, and the app proposes it.
+	stateStore := sm.NewStore(stateDB, sm.StoreOptions{DiscardABCIResponses: false})
+	evpool := &mocks.EvidencePool{}
+	evpool.On("PendingEvidence", mock.Anything).Return([]types.Evidence{}, int64(0))
+	mp := &mpmocks.Mempool{}
+	mp.On("ReapMaxBytesMaxGas", mock.Anything, mock.Anything).Return(func(maxDataBytes, _ int64) types.Txs {
+		n := maxDataBytes
+		for types.ComputeProtoSizeForTxs([]types.Tx{make([]byte, n)}) > maxDataBytes {
+			n--
+		}
+		return types.Txs{make([]byte, n)}
+	})
+	app := &abcimocks.Application{}
+	app.On("PrepareProposal", mock.Anything, mock.Anything).Return(
+		func(_ context.Context, req *abci.RequestPrepareProposal) (*abci.ResponsePrepareProposal, error) {
+			return &abci.ResponsePrepareProposal{Txs: req.Txs}, nil
+		})
+	proxyApp := proxy.NewAppConns(proxy.NewLocalClientCreator(app), proxy.NopMetrics())
+	require.NoError(t, proxyApp.Start())
+	t.Cleanup(func() { _ = proxyApp.Stop() })
+	blockExec := sm.NewBlockExecutor(stateStore, log.NewNopLogger(), proxyApp.Consensus(), mp, evpool, store.NewBlockStore(dbm.NewMemDB()))
+
+	pa, _ := state.Validators.GetByIndex(0)
+	commit, _, err := makeValidCommit(height-1, types.BlockID{}, state.LastValidators, privVals)
+	require.NoError(t, err)
+
+	block, err := blockExec.CreateProposalBlock(t.Context(), height, state, commit, pa)
+	require.NoError(t, err)
+	require.Len(t, block.Txs, 1)
+	require.Len(t, block.LastCommit.Signatures, nLastVals)
+
+	parts, err := block.MakePartSet(types.BlockPartSizeBytes)
+	require.NoError(t, err)
+	require.LessOrEqual(t, parts.ByteSize(), int64(maxBytes))
 }

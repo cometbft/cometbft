@@ -79,9 +79,9 @@ type EvidenceParams struct {
 // ValidatorParams restrict the public key types validators can use.
 // NOTE: uses ABCI pubkey naming, not Amino names.
 //
-// Enabling large-signature key types (e.g. ml_dsa_65) inflates the
-// per-validator commit reserve; adjust Block.MaxBytes accordingly (see
-// BlockParams).
+// Validators with large-signature key types (e.g. ml_dsa_65) inflate the
+// commit reserve by their signature size; raise Block.MaxBytes before they
+// join (see BlockParams).
 type ValidatorParams struct {
 	PubKeyTypes []string `json:"pub_key_types"`
 }

@@ -3,6 +3,8 @@ package consensus
 import (
 	"bytes"
 	"crypto/rand"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -103,6 +105,53 @@ func TestWALEncoderDecoder(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, msg.Time.UTC(), decoded.Time)
 		assert.Equal(t, msg.Msg, decoded.Msg)
+	}
+}
+
+// A crash can leave a part of a record at the end of the WAL. It must be
+// reported as corruption, however short it is, because only then the WAL gets
+// repaired. Otherwise, records written after it can't be read.
+func TestWALDecoder_PartialHeader(t *testing.T) {
+	msgs := []TimedWALMessage{
+		{Time: cmttime.Now(), Msg: EndHeightMessage{0}},
+		{Time: cmttime.Now(), Msg: timeoutInfo{Duration: time.Second, Height: 1, Round: 1, Step: types.RoundStepPropose}},
+	}
+	b := new(bytes.Buffer)
+	for _, msg := range msgs {
+		msg := msg
+		require.NoError(t, NewWALEncoder(b).Encode(&msg))
+	}
+	record := b.Bytes()
+
+	for n := 0; n < 8; n++ {
+		t.Run(fmt.Sprintf("%d bytes", n), func(t *testing.T) {
+			walFile := filepath.Join(t.TempDir(), "wal")
+			require.NoError(t, os.WriteFile(walFile, append(bytes.Clone(record), record[:n]...), 0o600))
+
+			wal, err := NewWAL(walFile)
+			require.NoError(t, err)
+			wal.SetLogger(log.TestingLogger())
+			require.NoError(t, wal.Start())
+			defer func() {
+				require.NoError(t, wal.Stop())
+				wal.Wait()
+			}()
+
+			gr, found, err := wal.SearchForEndHeight(0, &WALSearchOptions{})
+			require.NoError(t, err)
+			require.True(t, found)
+			defer gr.Close()
+
+			dec := NewWALDecoder(gr)
+			_, err = dec.Decode()
+			require.NoError(t, err)
+			_, err = dec.Decode()
+			if n == 0 {
+				require.Equal(t, io.EOF, err)
+			} else {
+				require.True(t, IsDataCorruptionError(err), "got %v", err)
+			}
+		})
 	}
 }
 

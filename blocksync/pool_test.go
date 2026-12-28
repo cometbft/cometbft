@@ -65,7 +65,7 @@ func (p testPeer) simulateInput(input inputData) {
 			}
 		}
 	}
-	err := input.pool.AddBlock(input.request.PeerID, block, extCommit, 123)
+	err := input.pool.AddBlock(input.request.PeerID, block, nil, extCommit, 123)
 	require.NoError(input.t, err)
 	// TODO: uncommenting this creates a race which is detected by:
 	// https://github.com/golang/go/blob/2bd767b1022dd3254bcec469f0ee164024726486/src/testing/testing.go#L854-L856
@@ -147,7 +147,7 @@ func TestBlockPoolBasic(t *testing.T) {
 			if !pool.IsRunning() {
 				return
 			}
-			first, second, _ := pool.PeekTwoBlocks()
+			first, second, _, _ := pool.PeekTwoBlocks()
 			if first != nil && second != nil {
 				pool.PopRequest()
 			} else {
@@ -231,7 +231,7 @@ func TestBlockPoolTimeout(t *testing.T) {
 			if !pool.IsRunning() {
 				return
 			}
-			first, second, _ := pool.PeekTwoBlocks()
+			first, second, _, _ := pool.PeekTwoBlocks()
 			if first != nil && second != nil {
 				pool.PopRequest()
 			} else {
@@ -422,7 +422,7 @@ func TestBlockPoolMaliciousNode(t *testing.T) {
 			case <-pool.Quit():
 				return
 			case <-ticker.C:
-				first, second, _ := pool.PeekTwoBlocks()
+				first, second, _, _ := pool.PeekTwoBlocks()
 				if first != nil && second != nil {
 					if second.LastCommit == nil {
 						// Second block is fake
@@ -537,7 +537,7 @@ func TestBlockPoolMaliciousNodeMaxInt64(t *testing.T) {
 			case <-pool.Quit():
 				return
 			case <-ticker.C:
-				first, second, _ := pool.PeekTwoBlocks()
+				first, second, _, _ := pool.PeekTwoBlocks()
 				if first != nil && second != nil {
 					if second.LastCommit == nil {
 						// Second block is fake
@@ -628,7 +628,7 @@ func TestBlockPoolMaxPeerHeightRefreshesOnPopRequest(t *testing.T) {
 		pool.requesters[h] = r
 		r.setBlock(
 			&types.Block{Header: types.Header{Height: h, Time: time.Now()}},
-			nil, r.peerID,
+			nil, nil, r.peerID,
 		)
 		pool.mtx.Unlock()
 		pool.PopRequest()
@@ -661,7 +661,7 @@ func TestAddBlockDoesNotDeadlockOnSendError(t *testing.T) {
 	extCommit := &types.ExtendedCommit{Height: 1}
 
 	// "B" did not request the block; setBlock fails → sendError while holding pool.mtx.
-	go func() { _ = pool.AddBlock("B", block, extCommit, 123) }()
+	go func() { _ = pool.AddBlock("B", block, nil, extCommit, 123) }()
 	time.Sleep(50 * time.Millisecond)
 
 	heightDone := make(chan struct{})
@@ -803,7 +803,7 @@ func TestBlockPoolTwoMaliciousPeersStaggered(t *testing.T) {
 		pool.requesters[h] = r
 		r.setBlock(
 			&types.Block{Header: types.Header{Height: h, Time: time.Now()}},
-			nil, r.peerID,
+			nil, nil, r.peerID,
 		)
 		pool.mtx.Unlock()
 		pool.PopRequest()

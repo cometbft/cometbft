@@ -133,15 +133,14 @@ func (bs *BlockStore) LoadBaseMeta() *types.BlockMeta {
 	return bs.LoadBlockMeta(bs.base)
 }
 
-// LoadBlockProto returns the block at the given height in its proto representation,
-// without deserializing into a [types.Block]. Returns nil if no block is found.
-func (bs *BlockStore) LoadBlockProto(height int64) *cmtproto.Block {
+// LoadBlockBytes returns the block at the given height as the bytes it was committed as.
+// Returns nil if no block is found.
+func (bs *BlockStore) LoadBlockBytes(height int64) []byte {
 	blockMeta := bs.LoadBlockMeta(height)
 	if blockMeta == nil {
 		return nil
 	}
 
-	pbb := new(cmtproto.Block)
 	buf := []byte{}
 	for i := 0; i < int(blockMeta.BlockID.PartSetHeader.Total); i++ {
 		part := bs.LoadBlockPart(height, i)
@@ -152,6 +151,18 @@ func (bs *BlockStore) LoadBlockProto(height int64) *cmtproto.Block {
 		}
 		buf = append(buf, part.Bytes...)
 	}
+	return buf
+}
+
+// LoadBlockProto returns the block at the given height in its proto representation,
+// without deserializing into a [types.Block]. Returns nil if no block is found.
+func (bs *BlockStore) LoadBlockProto(height int64) *cmtproto.Block {
+	buf := bs.LoadBlockBytes(height)
+	if buf == nil {
+		return nil
+	}
+
+	pbb := new(cmtproto.Block)
 	err := proto.Unmarshal(buf, pbb)
 	if err != nil {
 		// NOTE: The existence of meta should imply the existence of the

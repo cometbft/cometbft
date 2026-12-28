@@ -297,6 +297,19 @@ func TestEmptyFull(t *testing.T) {
 	}
 }
 
+func TestNotKeepsPaddingBitsClear(t *testing.T) {
+	for _, n := range []int{3, 47, 64, 123} {
+		bA := NewBitArray(n)
+		for i := 0; i < n; i++ {
+			bA.SetIndex(i, true)
+		}
+		notBA := bA.Not()
+		require.True(t, notBA.IsEmpty(), "n=%d", n)
+		require.Equal(t, NewBitArray(n).Bytes(), notBA.Bytes(), "n=%d", n)
+		require.True(t, NewBitArray(n).Not().IsFull(), "n=%d", n)
+	}
+}
+
 func TestUpdateNeverPanics(_ *testing.T) {
 	newRandBitArray := func(n int) *BitArray {
 		ba := randBitArray(n)

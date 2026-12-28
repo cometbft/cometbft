@@ -426,12 +426,13 @@ func (store dbStore) LoadFinalizeBlockResponse(height int64) (*abci.ResponseFina
 	if err != nil {
 		return nil, err
 	}
-	if len(buf) == 0 {
+	// The record of a response without any data can be empty, so only nil means that there is none
+	if buf == nil {
 		return nil, ErrNoABCIResponsesForHeight{height}
 	}
 
 	resp := new(abci.ResponseFinalizeBlock)
-	err = resp.Unmarshal(buf)
+	respErr := resp.Unmarshal(buf)
 	// Check for an error or if the resp.AppHash is nil if so
 	// this means the unmarshalling should be a LegacyABCIResponses
 	// Depending on a source message content (serialized as ABCIResponses)
@@ -439,14 +440,23 @@ func (store dbStore) LoadFinalizeBlockResponse(height int64) (*abci.ResponseFina
 	// without causing an error. But the values will not be deserialized properly
 	// and, it will contain zero values, and one of them is an AppHash == nil
 	// This can be verified in the /state/compatibility_test.go file
-	if err != nil || resp.AppHash == nil {
+	//
+	// An app hash that the application left empty is not nil here, see
+	// marshalFinalizeBlockResponse.
+	if respErr != nil || resp.AppHash == nil {
 		// The data might be of the legacy ABCI response type, so
 		// we try to unmarshal that
 		legacyResp := new(cmtstate.LegacyABCIResponses)
-		if err := legacyResp.Unmarshal(buf); err != nil {
+		legacyErr := legacyResp.Unmarshal(buf)
+		if respErr == nil && (legacyErr != nil || legacyResp.BeginBlock == nil) {
+			// Legacy responses always have a BeginBlock, so this is a ResponseFinalizeBlock
+			// that was saved before empty app hashes were written explicitly.
+			return resp, nil
+		}
+		if legacyErr != nil {
 			// only return an error, this method is only invoked through the `/block_results` not for state logic and
 			// some tests, so no need to exit cometbft if there's an error, just return it.
-			return nil, ErrABCIResponseCorruptedOrSpecChangeForHeight{Height: height, Err: err}
+			return nil, ErrABCIResponseCorruptedOrSpecChangeForHeight{Height: height, Err: legacyErr}
 		}
 		// The state store contains the old format. Migrate to
 		// the new ResponseFinalizeBlock format. Note that the
@@ -457,6 +467,27 @@ func (store dbStore) LoadFinalizeBlockResponse(height int64) (*abci.ResponseFina
 	// TODO: ensure that buf is completely read.
 
 	return resp, nil
+}
+
+// marshalFinalizeBlockResponse encodes resp and always includes the app hash.
+//
+// An application may return an empty app hash, and Marshal omits empty fields. But
+// LoadFinalizeBlockResponse takes a response without an app hash for a LegacyABCIResponses, so an
+// empty app hash is written explicitly. It is the last field, so it can be appended. This is still
+// a regular encoding of the message, which older versions read correctly as well.
+func marshalFinalizeBlockResponse(resp *abci.ResponseFinalizeBlock) ([]byte, error) {
+	bz, err := resp.Marshal()
+	if err != nil {
+		return nil, err
+	}
+	if len(resp.AppHash) == 0 {
+		const (
+			appHashField    = 5
+			lengthDelimited = 2 // wire type of bytes fields
+		)
+		bz = append(bz, appHashField<<3|lengthDelimited, 0)
+	}
+	return bz, nil
 }
 
 // LoadLastFinalizeBlockResponse loads the FinalizeBlockResponses from the most recent height.
@@ -520,7 +551,7 @@ func (store dbStore) SaveFinalizeBlockResponse(height int64, resp *abci.Response
 	// If the flag is false then we save the ABCIResponse. This can be used for the /BlockResults
 	// query or to reindex an event using the command line.
 	if !store.DiscardABCIResponses {
-		bz, err := resp.Marshal()
+		bz, err := marshalFinalizeBlockResponse(resp)
 		if err != nil {
 			return err
 		}

@@ -324,7 +324,13 @@ func shareEphPubKey(conn io.ReadWriter, locEphPub *[32]byte) (remEphPub *[32]byt
 				return nil, true, err // abort
 			}
 
+			// The key is a fixed 32-byte X25519 public key. Reject anything else
+			// instead of zero-padding a short value or truncating a long one.
 			var _remEphPub [32]byte
+			if len(bytes.Value) != len(_remEphPub) {
+				return nil, true, fmt.Errorf("remote ephemeral public key must be %d bytes, got %d",
+					len(_remEphPub), len(bytes.Value))
+			}
 			copy(_remEphPub[:], bytes.Value)
 			return _remEphPub, false, nil
 		},

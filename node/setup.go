@@ -602,9 +602,10 @@ func (n *Node) performStateSync() error {
 			state.InitialHeight,
 			config.RPCServers,
 			light.TrustOptions{
-				Period: config.TrustPeriod,
-				Height: config.TrustHeight,
-				Hash:   config.TrustHashBytes(),
+				Period:        config.TrustPeriod,
+				Height:        config.TrustHeight,
+				Hash:          config.TrustHashBytes(),
+				RequirePaired: config.RequirePaired || state.Validators.IsPaired(),
 			},
 			logger.With("module", "light"),
 		)

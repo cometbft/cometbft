@@ -190,9 +190,15 @@ func NewClient(
 	}
 
 	if c.latestTrustedBlock != nil {
+		// Keep the previous security mode even if checking the new trust
+		// options rolls back the store or requires another checkpoint.
+		trustOptions.RequirePaired = trustOptions.RequirePaired || c.latestTrustedBlock.ValidatorSet.IsPaired()
 		c.logger.Info("Checking trusted light block using options")
 		if err := c.checkTrustedHeaderUsingOptions(ctx, trustOptions); err != nil {
 			return nil, err
+		}
+		if trustOptions.RequirePaired && c.latestTrustedBlock != nil && !c.latestTrustedBlock.ValidatorSet.IsPaired() {
+			return nil, errors.New("paired mode requires a paired checkpoint in the trusted store")
 		}
 	}
 
@@ -371,6 +377,9 @@ func (c *Client) initializeWithTrustOptions(ctx context.Context, options TrustOp
 	//         want to add yet another argument to NewClient* functions.
 	if err := l.ValidateBasic(c.chainID); err != nil {
 		return err
+	}
+	if options.RequirePaired && !l.ValidatorSet.IsPaired() {
+		return errors.New("paired mode requires a paired trusted checkpoint")
 	}
 
 	if !bytes.Equal(l.Hash(), options.Hash) {
@@ -589,7 +598,7 @@ func (c *Client) verifyLightBlock(ctx context.Context, newLightBlock *types.Ligh
 		if err != nil {
 			return fmt.Errorf("can't get first light block: %w", err)
 		}
-		err = c.backwards(ctx, firstBlock.Header, newLightBlock.Header)
+		err = c.backwards(ctx, firstBlock, newLightBlock)
 
 	// Verifying between first and last trusted light block
 	default:
@@ -743,7 +752,7 @@ func (c *Client) verifySkipping(
 			// add verifiedBlock to the trace
 			trace = append(trace, verifiedBlock)
 
-		case ErrNewValSetCantBeTrusted:
+		case ErrNewValSetCantBeTrusted, errCrossesActivation:
 			// do add another header to the end of the cache
 			if depth == len(blockCache)-1 {
 				pivotHeight := verifiedBlock.Height + (blockCache[depth].Height-verifiedBlock.
@@ -932,47 +941,60 @@ func (c *Client) updateTrustedLightBlock(l *types.LightBlock) error {
 // replaced with another provider and the operation is repeated.
 func (c *Client) backwards(
 	ctx context.Context,
-	trustedHeader *types.Header,
-	newHeader *types.Header,
+	trustedBlock, newBlock *types.LightBlock,
 ) error {
-	var (
-		verifiedHeader = trustedHeader
-		interimHeader  *types.Header
-	)
-
-	for verifiedHeader.Height > newHeader.Height {
-		interimBlock, err := c.lightBlockFromPrimary(ctx, verifiedHeader.Height-1)
-		if err != nil {
-			return fmt.Errorf("failed to obtain the header at height #%d: %w", verifiedHeader.Height-1, err)
+	for trustedBlock.Height > newBlock.Height {
+		// Check the actual target that will be persisted. Another RPC response
+		// can refer to the same header while omitting the native certificate.
+		interimBlock := newBlock
+		if height := trustedBlock.Height - 1; height != newBlock.Height {
+			var err error
+			interimBlock, err = c.lightBlockFromPrimary(ctx, height)
+			if err != nil {
+				return fmt.Errorf("failed to obtain the header at height #%d: %w", height, err)
+			}
 		}
-		interimHeader = interimBlock.Header
 		c.logger.Debug("Verify newHeader against verifiedHeader",
-			"trustedHeight", verifiedHeader.Height,
-			"trustedHash", verifiedHeader.Hash(),
-			"newHeight", interimHeader.Height,
-			"newHash", interimHeader.Hash())
-		if err := VerifyBackwards(interimHeader, verifiedHeader); err != nil {
+			"trustedHeight", trustedBlock.Height,
+			"trustedHash", trustedBlock.Hash(),
+			"newHeight", interimBlock.Height,
+			"newHash", interimBlock.Hash())
+		if err := VerifyBackwards(interimBlock.Header, trustedBlock.Header); err != nil {
 			// verification has failed
 			c.logger.Error("backwards verification failed, replacing primary...", "err", err, "primary", c.primary)
 
 			// the client tries to see if it can get a witness to continue with the request
-			newPrimarysBlock, replaceErr := c.findNewPrimary(ctx, newHeader.Height, true)
+			newPrimarysBlock, replaceErr := c.findNewPrimary(ctx, newBlock.Height, true)
 			if replaceErr != nil {
 				c.logger.Debug("failed to replace primary. Returning original error", "err", replaceErr)
 				return err
 			}
 
 			// before continuing we must check that they have the same target header to validate
-			if !bytes.Equal(newPrimarysBlock.Hash(), newHeader.Hash()) {
+			if !bytes.Equal(newPrimarysBlock.Hash(), newBlock.Hash()) {
 				c.logger.Debug("replaced primary but new primary has a different block to the initial one")
 				// return the original error
 				return err
 			}
 
 			// try again with the new primary
-			return c.backwards(ctx, verifiedHeader, newPrimarysBlock.Header)
+			return c.backwards(ctx, trustedBlock, newBlock)
 		}
-		verifiedHeader = interimHeader
+		if trustedBlock.ValidatorSet.IsPaired() {
+			if err := interimBlock.ValidateBasic(c.chainID); err != nil {
+				return ErrInvalidHeader{err}
+			}
+			if err := verifyNextValidators(interimBlock.SignedHeader, trustedBlock.SignedHeader, trustedBlock.ValidatorSet); err != nil {
+				return ErrInvalidHeader{err}
+			}
+			// The hash link alone cannot distinguish the legacy and native
+			// certificates. Only persist a verified primary quorum.
+			if err := interimBlock.ValidatorSet.VerifyCommitLight(c.chainID, interimBlock.Commit.BlockID,
+				interimBlock.Height, interimBlock.Commit); err != nil {
+				return ErrInvalidHeader{err}
+			}
+		}
+		trustedBlock = interimBlock
 	}
 
 	return nil

@@ -11,6 +11,7 @@ import (
 	gogotypes "github.com/cosmos/gogoproto/types"
 
 	"github.com/cometbft/cometbft/crypto"
+	"github.com/cometbft/cometbft/crypto/ed25519"
 	"github.com/cometbft/cometbft/crypto/merkle"
 	"github.com/cometbft/cometbft/crypto/tmhash"
 	"github.com/cometbft/cometbft/libs/bits"
@@ -278,7 +279,8 @@ func BlockFromProto(bp *cmtproto.Block) (*Block, error) {
 
 //-----------------------------------------------------------------------------
 
-// MaxDataBytes returns the maximum size of block's data.
+// MaxDataBytes returns the maximum size of block data for a commit without
+// legacy signatures. Use ValidatorSet.MaxDataBytes for paired validators.
 //
 // XXX: Panics on negative result. This halts chains whose Block.MaxBytes is
 // too small to fit the worst-case commit — reachable with large-signature key
@@ -286,10 +288,25 @@ func BlockFromProto(bp *cmtproto.Block) (*Block, error) {
 // behavior: the misconfiguration must be fixed by raising Block.MaxBytes, not
 // papered over by producing blocks with no room for data.
 func MaxDataBytes(maxBytes, evidenceBytes int64, valsCount int) int64 {
+	return maxDataBytes(maxBytes, evidenceBytes, MaxCommitBytes(valsCount))
+}
+
+// MaxDataBytes reserves room for the entire commit signed by vals at height.
+// All paired validators in a set share one legacy signature disable height.
+func (vals *ValidatorSet) MaxDataBytes(maxBytes, evidenceBytes, height int64) int64 {
+	commitBytes := MaxCommitBytes(vals.Size())
+	if vals.LegacyCommitEnabled(height) {
+		// One byte each for the protobuf field tag and the signature length.
+		commitBytes += int64(vals.Size()) * (ed25519.SignatureSize + 2)
+	}
+	return maxDataBytes(maxBytes, evidenceBytes, commitBytes)
+}
+
+func maxDataBytes(maxBytes, evidenceBytes, commitBytes int64) int64 {
 	maxDataBytes := maxBytes -
 		MaxOverheadForBlock -
 		MaxHeaderBytes -
-		MaxCommitBytes(valsCount) -
+		commitBytes -
 		evidenceBytes
 
 	if maxDataBytes < 0 {
@@ -601,9 +618,9 @@ const MaxCommitOverheadBytes int64 = 94
 // 1 byte for validator address LEN + 1 byte for timestamp LEN + 3 misc.
 const maxCommitSigProtoEncOverhead = 4 + 2 + 1 + 1 + 3
 
-// MaxCommitSigBytes is the max commit sig size: MaxSignatureSize bytes for the
-// signature, 20 bytes for the address, 1 byte for the flag, 14 bytes for the
-// timestamp, plus proto framing overhead.
+// MaxCommitSigBytes bounds a commit signature without a legacy attachment.
+// It includes MaxSignatureSize bytes for the signature, 20 for the address,
+// 1 for the flag, 14 for the timestamp and protobuf framing overhead.
 var MaxCommitSigBytes = int64(MaxSignatureSize + 20 + 1 + 14 + maxCommitSigProtoEncOverhead)
 
 // CommitSig is a part of the Vote included in a Commit.
@@ -612,8 +629,10 @@ type CommitSig struct {
 	ValidatorAddress Address     `json:"validator_address"`
 	Timestamp        time.Time   `json:"timestamp"`
 	Signature        []byte      `json:"signature"`
+	LegacySignature  []byte      `json:"legacy_signature,omitempty"`
 }
 
+// MaxCommitBytes bounds a commit without legacy attachments.
 func MaxCommitBytes(valCount int) int64 {
 	// 1 byte field tag + 1 byte LEN + 1 byte ???
 	const protoRepeatedFieldLenOverhead int64 = 3
@@ -678,7 +697,7 @@ func (cs CommitSig) ValidateBasic() error {
 		if !cs.Timestamp.IsZero() {
 			return errors.New("time is present")
 		}
-		if len(cs.Signature) != 0 {
+		if len(cs.Signature) != 0 || len(cs.LegacySignature) != 0 {
 			return errors.New("signature is present")
 		}
 	default:
@@ -694,6 +713,9 @@ func (cs CommitSig) ValidateBasic() error {
 		}
 		if len(cs.Signature) > MaxSignatureSize {
 			return fmt.Errorf("signature is too big (max: %d)", MaxSignatureSize)
+		}
+		if len(cs.LegacySignature) != 0 && len(cs.LegacySignature) != ed25519.SignatureSize {
+			return errors.New("invalid legacy signature length")
 		}
 	}
 
@@ -711,6 +733,7 @@ func (cs *CommitSig) ToProto() *cmtproto.CommitSig {
 		ValidatorAddress: cs.ValidatorAddress,
 		Timestamp:        cs.Timestamp,
 		Signature:        cs.Signature,
+		LegacySignature:  cs.LegacySignature,
 	}
 }
 
@@ -721,6 +744,7 @@ func (cs *CommitSig) FromProto(csp cmtproto.CommitSig) error {
 	cs.ValidatorAddress = csp.ValidatorAddress
 	cs.Timestamp = csp.Timestamp
 	cs.Signature = csp.Signature
+	cs.LegacySignature = csp.LegacySignature
 
 	return cs.ValidateBasic()
 }
@@ -826,6 +850,7 @@ func (ecs *ExtendedCommitSig) ToProto() *cmtproto.ExtendedCommitSig {
 		ValidatorAddress:   ecs.ValidatorAddress,
 		Timestamp:          ecs.Timestamp,
 		Signature:          ecs.Signature,
+		LegacySignature:    ecs.LegacySignature,
 		Extension:          ecs.Extension,
 		ExtensionSignature: ecs.ExtensionSignature,
 	}
@@ -839,6 +864,7 @@ func (ecs *ExtendedCommitSig) FromProto(ecsp cmtproto.ExtendedCommitSig) error {
 	ecs.ValidatorAddress = ecsp.ValidatorAddress
 	ecs.Timestamp = ecsp.Timestamp
 	ecs.Signature = ecsp.Signature
+	ecs.LegacySignature = ecsp.LegacySignature
 	ecs.Extension = ecsp.Extension
 	ecs.ExtensionSignature = ecsp.ExtensionSignature
 
@@ -890,6 +916,7 @@ func (commit *Commit) GetVote(valIdx int32) *Vote {
 		ValidatorAddress: commitSig.ValidatorAddress,
 		ValidatorIndex:   valIdx,
 		Signature:        commitSig.Signature,
+		LegacySignature:  commitSig.LegacySignature,
 	}
 }
 
@@ -1166,6 +1193,7 @@ func (ec *ExtendedCommit) GetExtendedVote(valIndex int32) *Vote {
 		ValidatorAddress:   ecs.ValidatorAddress,
 		ValidatorIndex:     valIndex,
 		Signature:          ecs.Signature,
+		LegacySignature:    ecs.LegacySignature,
 		Extension:          ecs.Extension,
 		ExtensionSignature: ecs.ExtensionSignature,
 	}

@@ -67,9 +67,9 @@ func validateBlock(state State, block *types.Block, opts ...func(*blockValidatio
 			block.AppHash,
 		)
 	}
-	if !bytes.Equal(block.ConsensusHash, state.ConsensusParams.Hash()) {
+	if want := state.ConsensusHash(); !bytes.Equal(block.ConsensusHash, want) {
 		return fmt.Errorf("wrong Block.Header.ConsensusHash.  Expected %X, got %v",
-			state.ConsensusParams.Hash(),
+			want,
 			block.ConsensusHash,
 		)
 	}
@@ -79,15 +79,15 @@ func validateBlock(state State, block *types.Block, opts ...func(*blockValidatio
 			block.LastResultsHash,
 		)
 	}
-	if !bytes.Equal(block.ValidatorsHash, state.Validators.Hash()) {
+	if want := state.Validators.HashForHeight(block.Height); !bytes.Equal(block.ValidatorsHash, want) {
 		return fmt.Errorf("wrong Block.Header.ValidatorsHash.  Expected %X, got %v",
-			state.Validators.Hash(),
+			want,
 			block.ValidatorsHash,
 		)
 	}
-	if !bytes.Equal(block.NextValidatorsHash, state.NextValidators.Hash()) {
+	if want := state.NextValidators.HashForHeight(block.Height + 1); !bytes.Equal(block.NextValidatorsHash, want) {
 		return fmt.Errorf("wrong Block.Header.NextValidatorsHash.  Expected %X, got %v",
-			state.NextValidators.Hash(),
+			want,
 			block.NextValidatorsHash,
 		)
 	}

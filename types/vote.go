@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/cometbft/cometbft/crypto"
+	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	cmtbytes "github.com/cometbft/cometbft/libs/bytes"
 	"github.com/cometbft/cometbft/libs/protoio"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
@@ -18,6 +20,11 @@ const (
 	// The maximum supported number of bytes in a vote extension.
 	MaxVoteExtensionSize int = 1024 * 1024
 )
+
+// MaxVoteMessageSize reserves room for a full extension and both primary
+// signatures. The remaining KiB covers the Ed25519 attachment, vote fields
+// and the consensus, WAL or remote signer envelope.
+var MaxVoteMessageSize = MaxVoteExtensionSize + 2*MaxSignatureSize + 1024
 
 var (
 	ErrVoteUnexpectedStep            = errors.New("unexpected step")
@@ -70,6 +77,7 @@ type Vote struct {
 	ValidatorAddress   Address                `json:"validator_address"`
 	ValidatorIndex     int32                  `json:"validator_index"`
 	Signature          []byte                 `json:"signature"`
+	LegacySignature    []byte                 `json:"legacy_signature,omitempty"`
 	Extension          []byte                 `json:"extension"`
 	ExtensionSignature []byte                 `json:"extension_signature"`
 }
@@ -97,6 +105,7 @@ func VoteFromProto(pv *cmtproto.Vote) (*Vote, error) {
 		ValidatorAddress:   pv.ValidatorAddress,
 		ValidatorIndex:     pv.ValidatorIndex,
 		Signature:          pv.Signature,
+		LegacySignature:    pv.LegacySignature,
 		Extension:          pv.Extension,
 		ExtensionSignature: pv.ExtensionSignature,
 	}, nil
@@ -123,6 +132,7 @@ func (vote *Vote) CommitSig() CommitSig {
 		ValidatorAddress: vote.ValidatorAddress,
 		Timestamp:        vote.Timestamp,
 		Signature:        vote.Signature,
+		LegacySignature:  vote.LegacySignature,
 	}
 }
 
@@ -231,12 +241,28 @@ func (vote *Vote) verifyAndReturnProto(chainID string, pubKey crypto.PubKey) (*c
 	return v, nil
 }
 
-// Verify checks whether the signature associated with this vote corresponds to
-// the given chain ID and public key. This function does not validate vote
-// extension signatures - to do so, use VerifyWithExtension instead.
+// Verify checks the primary consensus signature. VoteSet separately checks
+// legacy precommit signatures, which are not required for evidence.
 func (vote *Vote) Verify(chainID string, pubKey crypto.PubKey) error {
 	_, err := vote.verifyAndReturnProto(chainID, pubKey)
 	return err
+}
+
+// verifyLegacySignature enforces the additional consensus requirement for
+// both nil and non-nil precommits, independently of vote extensions.
+func (vote *Vote) verifyLegacySignature(chainID string, pubKey crypto.PubKey) error {
+	key, paired := pubKey.(mldsa65.PairedPubKey)
+	if !paired || vote.Type != cmtproto.PrecommitType || !key.LegacyEnabled(vote.Height) {
+		if len(vote.LegacySignature) != 0 {
+			return fmt.Errorf("unexpected legacy signature: %w", ErrVoteInvalidSignature)
+		}
+		return nil
+	}
+	if len(vote.LegacySignature) != ed25519.SignatureSize ||
+		!key.Legacy().VerifySignature(VoteSignBytes(chainID, vote.ToProto()), vote.LegacySignature) {
+		return fmt.Errorf("legacy precommit: %w", ErrVoteInvalidSignature)
+	}
+	return nil
 }
 
 // VerifyVoteAndExtension performs the same verification as Verify, but
@@ -320,6 +346,14 @@ func (vote *Vote) ValidateBasic() error {
 	if len(vote.Signature) > MaxSignatureSize {
 		return fmt.Errorf("signature is too big (max: %d)", MaxSignatureSize)
 	}
+	if len(vote.LegacySignature) != 0 {
+		if vote.Type != cmtproto.PrecommitType {
+			return errors.New("legacy signature on a non-precommit vote")
+		}
+		if len(vote.LegacySignature) != ed25519.SignatureSize {
+			return errors.New("invalid legacy signature length")
+		}
+	}
 
 	// We should only ever see vote extensions in non-nil precommits, otherwise
 	// this is a violation of the specification.
@@ -388,6 +422,7 @@ func (vote *Vote) ToProto() *cmtproto.Vote {
 		ValidatorAddress:   vote.ValidatorAddress,
 		ValidatorIndex:     vote.ValidatorIndex,
 		Signature:          vote.Signature,
+		LegacySignature:    vote.LegacySignature,
 		Extension:          vote.Extension,
 		ExtensionSignature: vote.ExtensionSignature,
 	}
@@ -425,6 +460,7 @@ func SignAndCheckVote(
 		return true, err
 	}
 	vote.Signature = v.Signature
+	vote.LegacySignature = v.LegacySignature
 
 	isPrecommit := vote.Type == cmtproto.PrecommitType
 	if !isPrecommit && extensionsEnabled {

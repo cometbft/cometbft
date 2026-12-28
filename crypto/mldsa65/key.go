@@ -2,9 +2,9 @@
 // scheme (FIPS 204) for use as a CometBFT validator key type.
 //
 // Keys and signatures are encoded as the packed byte form produced by
-// github.com/cloudflare/circl/sign/mldsa/mldsa65. Signing is deterministic
-// (randomized=false) and signs over an empty context string, matching the
-// "pure" mode of ML-DSA.
+// github.com/cloudflare/circl/sign/mldsa/mldsa65. Signing is deterministic.
+// Standalone keys use an empty context. Paired keys use the CometBFT
+// consensus context and preserve an Ed25519 validator address.
 package mldsa65
 
 import (
@@ -121,8 +121,15 @@ func (PrivKey) Type() string {
 
 // Sign produces a deterministic ML-DSA-65 signature with an empty context.
 func (privKey PrivKey) Sign(msg []byte) ([]byte, error) {
+	return privKey.sign(msg, nil)
+}
+
+func (privKey PrivKey) sign(msg, context []byte) ([]byte, error) {
+	if privKey.sk == nil {
+		return nil, errors.New("uninitialized ML-DSA-65 private key")
+	}
 	sig := make([]byte, SignatureSize)
-	if err := mldsa65.SignTo(privKey.sk, msg, nil, false, sig); err != nil {
+	if err := mldsa65.SignTo(privKey.sk, msg, context, false, sig); err != nil {
 		return nil, err
 	}
 	return sig, nil
@@ -183,10 +190,14 @@ func (pubKey PubKey) Address() crypto.Address {
 
 // VerifySignature verifies the signature against msg with an empty context.
 func (pubKey PubKey) VerifySignature(msg, sig []byte) bool {
+	return pubKey.verify(msg, sig, nil)
+}
+
+func (pubKey PubKey) verify(msg, sig, context []byte) bool {
 	if len(sig) != SignatureSize || pubKey.pk == nil {
 		return false
 	}
-	return mldsa65.Verify(pubKey.pk, msg, nil, sig)
+	return mldsa65.Verify(pubKey.pk, msg, context, sig)
 }
 
 // Bytes returns the packed public key bytes.

@@ -11,6 +11,7 @@ import (
 
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cometbft/cometbft/crypto/merkle"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	"github.com/cometbft/cometbft/crypto/tmhash"
 	cmtjson "github.com/cometbft/cometbft/libs/json"
 	cmtrand "github.com/cometbft/cometbft/libs/rand"
@@ -68,6 +69,13 @@ func NewDuplicateVoteEvidence(vote1, vote2 *Vote, blockTime time.Time, valSet *V
 	} else {
 		voteA = vote2
 		voteB = vote1
+	}
+	// Only the primary signatures prove equivocation. Keep the
+	// compatibility attachments out of the evidence ID without mutating
+	// the original votes in the consensus vote set.
+	if len(voteA.LegacySignature) != 0 || len(voteB.LegacySignature) != 0 {
+		voteA, voteB = voteA.Copy(), voteB.Copy()
+		voteA.LegacySignature, voteB.LegacySignature = nil, nil
 	}
 	return &DuplicateVoteEvidence{
 		VoteA:            voteA,
@@ -131,6 +139,9 @@ func (dve *DuplicateVoteEvidence) ValidateBasic() error {
 
 	if dve.VoteA == nil || dve.VoteB == nil {
 		return fmt.Errorf("one or both of the votes are empty %v, %v", dve.VoteA, dve.VoteB)
+	}
+	if len(dve.VoteA.LegacySignature) != 0 || len(dve.VoteB.LegacySignature) != 0 {
+		return errors.New("legacy signatures are not part of duplicate vote evidence")
 	}
 	if err := dve.VoteA.ValidateBasic(); err != nil {
 		return fmt.Errorf("invalid VoteA: %w", err)
@@ -247,6 +258,33 @@ func (l *LightClientAttackEvidence) Bytes() []byte {
 	return bz
 }
 
+// CommitForCommonKeys excludes rotated ML-DSA keys from the common-height
+// voting power and the list of accused validators. Their Ed25519 identities
+// may be unchanged. The full commit must still verify at the conflicting height.
+func (l *LightClientAttackEvidence) CommitForCommonKeys(commonVals *ValidatorSet) *Commit {
+	if !commonVals.IsPaired() {
+		return l.ConflictingBlock.Commit
+	}
+	commit := l.ConflictingBlock.Commit.Clone()
+	commit.hash = nil
+	for i, sig := range commit.Signatures {
+		if sig.BlockIDFlag != BlockIDFlagCommit {
+			continue
+		}
+		_, prev := commonVals.GetByAddressMut(sig.ValidatorAddress)
+		_, next := l.ConflictingBlock.ValidatorSet.GetByIndex(int32(i))
+		if prev != nil && next != nil {
+			oldKey, oldOK := prev.PubKey.(mldsa65.PairedPubKey)
+			newKey, newOK := next.PubKey.(mldsa65.PairedPubKey)
+			if oldOK && newOK && oldKey.Primary().Equals(newKey.Primary()) {
+				continue
+			}
+		}
+		commit.Signatures[i] = NewCommitSigAbsent()
+	}
+	return commit
+}
+
 // GetByzantineValidators finds out what style of attack LightClientAttackEvidence was and then works out who
 // the malicious validators were and returns them. This is used both for forming the ByzantineValidators
 // field and for validating that it is correct. Validators are ordered based on validator power
@@ -257,7 +295,7 @@ func (l *LightClientAttackEvidence) GetByzantineValidators(commonVals *Validator
 	// First check if the header is invalid. This means that it is a lunatic attack and therefore we take the
 	// validators who are in the commonVals and voted for the lunatic header
 	if l.ConflictingHeaderIsInvalid(trusted.Header) {
-		for _, commitSig := range l.ConflictingBlock.Commit.Signatures {
+		for _, commitSig := range l.CommitForCommonKeys(commonVals).Signatures {
 			if commitSig.BlockIDFlag != BlockIDFlagCommit {
 				continue
 			}

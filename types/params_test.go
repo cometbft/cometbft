@@ -46,6 +46,7 @@ func TestConsensusParamsValidation(t *testing.T) {
 		16: {makeParams(1, 0, 2, 0, valEd25519, 0, string(make([]byte, 257))), false},
 		17: {makeParams(1, 0, 2, 0, valEd25519, 0, "governance-module"), true},
 		18: {makeParams(1, 0, 2, 0, valEd25519, 0, "cosmos10d07y265gmmuvt4z0w9aw880jnsr700j6zn9kn"), true},
+		19: {makeParams(1, 0, 2, 0, []string{ABCIPubKeyTypeMlDsa65Ed25519}, 0, ""), true},
 	}
 	for i, tc := range testCases {
 		if tc.valid {

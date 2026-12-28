@@ -15,6 +15,7 @@ import (
 	cmtjson "github.com/cometbft/cometbft/libs/json"
 	cmtos "github.com/cometbft/cometbft/libs/os"
 	"github.com/cometbft/cometbft/libs/protoio"
+	cmtsync "github.com/cometbft/cometbft/libs/sync"
 	"github.com/cometbft/cometbft/libs/tempfile"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	"github.com/cometbft/cometbft/types"
@@ -73,11 +74,12 @@ func (pvKey FilePVKey) Save() {
 
 // FilePVLastSignState stores the mutable part of PrivValidator.
 type FilePVLastSignState struct {
-	Height    int64             `json:"height"`
-	Round     int32             `json:"round"`
-	Step      int8              `json:"step"`
-	Signature []byte            `json:"signature,omitempty"`
-	SignBytes cmtbytes.HexBytes `json:"signbytes,omitempty"`
+	Height          int64             `json:"height"`
+	Round           int32             `json:"round"`
+	Step            int8              `json:"step"`
+	Signature       []byte            `json:"signature,omitempty"`
+	LegacySignature []byte            `json:"legacy_signature,omitempty"`
+	SignBytes       cmtbytes.HexBytes `json:"signbytes,omitempty"`
 
 	filePath string
 }
@@ -87,6 +89,7 @@ func (lss *FilePVLastSignState) reset() {
 	lss.Round = 0
 	lss.Step = 0
 	lss.Signature = nil
+	lss.LegacySignature = nil
 	lss.SignBytes = nil
 }
 
@@ -151,9 +154,10 @@ func (lss *FilePVLastSignState) Save() {
 // FilePV implements PrivValidator using data persisted to disk
 // to prevent double signing.
 // NOTE: the directories containing pv.Key.filePath and pv.LastSignState.filePath must already exist.
-// It includes the LastSignature and LastSignBytes so we don't lose the signature
-// if the process crashes after signing but before the resulting consensus message is processed.
+// It stores the last sign bytes and both signatures so they can be replayed
+// after a crash before the resulting consensus message is processed.
 type FilePV struct {
+	mtx           cmtsync.Mutex // serializes the HRS check, signing and durable state update
 	Key           FilePVKey
 	LastSignState FilePVLastSignState
 }
@@ -259,6 +263,8 @@ func (pv *FilePV) GetPubKey() (crypto.PubKey, error) {
 // SignVote signs a canonical representation of the vote, along with the
 // chainID. Implements PrivValidator.
 func (pv *FilePV) SignVote(chainID string, vote *cmtproto.Vote) error {
+	pv.mtx.Lock()
+	defer pv.mtx.Unlock()
 	if err := pv.signVote(chainID, vote); err != nil {
 		return fmt.Errorf("error signing vote: %v", err)
 	}
@@ -268,6 +274,8 @@ func (pv *FilePV) SignVote(chainID string, vote *cmtproto.Vote) error {
 // SignProposal signs a canonical representation of the proposal, along with
 // the chainID. Implements PrivValidator.
 func (pv *FilePV) SignProposal(chainID string, proposal *cmtproto.Proposal) error {
+	pv.mtx.Lock()
+	defer pv.mtx.Unlock()
 	if err := pv.signProposal(chainID, proposal); err != nil {
 		return fmt.Errorf("error signing proposal: %v", err)
 	}
@@ -276,6 +284,12 @@ func (pv *FilePV) SignProposal(chainID string, proposal *cmtproto.Proposal) erro
 
 // Save persists the FilePV to disk.
 func (pv *FilePV) Save() {
+	pv.mtx.Lock()
+	defer pv.mtx.Unlock()
+	pv.save()
+}
+
+func (pv *FilePV) save() {
 	pv.Key.Save()
 	pv.LastSignState.Save()
 }
@@ -283,12 +297,16 @@ func (pv *FilePV) Save() {
 // Reset resets all fields in the FilePV.
 // NOTE: Unsafe!
 func (pv *FilePV) Reset() {
+	pv.mtx.Lock()
+	defer pv.mtx.Unlock()
 	pv.LastSignState.reset()
-	pv.Save()
+	pv.save()
 }
 
 // String returns a string representation of the FilePV.
 func (pv *FilePV) String() string {
+	pv.mtx.Lock()
+	defer pv.mtx.Unlock()
 	return fmt.Sprintf(
 		"PrivValidator{%v LH:%v, LR:%v, LS:%v}",
 		pv.GetAddress(),
@@ -338,20 +356,17 @@ func (pv *FilePV) signVote(chainID string, vote *cmtproto.Vote) error {
 	// If they only differ by timestamp, use last timestamp and signature
 	// Otherwise, return error
 	if sameHRS {
-		if bytes.Equal(signBytes, lss.SignBytes) {
-			vote.Signature = lss.Signature
-		} else if timestamp, ok := checkVotesOnlyDifferByTimestamp(lss.SignBytes, signBytes); ok {
-			// Compares the canonicalized votes (i.e. without vote extensions
-			// or vote extension signatures).
+		if !bytes.Equal(signBytes, lss.SignBytes) {
+			timestamp, ok := checkVotesOnlyDifferByTimestamp(lss.SignBytes, signBytes)
+			if !ok {
+				return errors.New("conflicting data")
+			}
 			vote.Timestamp = timestamp
-			vote.Signature = lss.Signature
-		} else {
-			err = fmt.Errorf("conflicting data")
 		}
-
+		vote.Signature = bytes.Clone(lss.Signature)
+		vote.LegacySignature = bytes.Clone(lss.LegacySignature)
 		vote.ExtensionSignature = extSig
-
-		return err
+		return nil
 	}
 
 	// It passed the checks. Sign the vote
@@ -359,8 +374,17 @@ func (pv *FilePV) signVote(chainID string, vote *cmtproto.Vote) error {
 	if err != nil {
 		return err
 	}
-	pv.saveSigned(height, round, step, signBytes, sig)
+	var legacySig []byte
+	if paired, ok := pv.Key.PrivKey.(types.LegacyPrecommitSigner); ok && step == stepPrecommit {
+		legacySig, err = paired.SignLegacy(height, signBytes)
+		if err != nil {
+			return err
+		}
+	}
+	// Persist both signatures for the same HRS before releasing either one.
+	pv.saveSigned(height, round, step, signBytes, sig, legacySig)
 	vote.Signature = sig
+	vote.LegacySignature = legacySig
 	vote.ExtensionSignature = extSig
 
 	return nil
@@ -388,10 +412,10 @@ func (pv *FilePV) signProposal(chainID string, proposal *cmtproto.Proposal) erro
 	// Otherwise, return error
 	if sameHRS {
 		if bytes.Equal(signBytes, lss.SignBytes) {
-			proposal.Signature = lss.Signature
+			proposal.Signature = bytes.Clone(lss.Signature)
 		} else if timestamp, ok := checkProposalsOnlyDifferByTimestamp(lss.SignBytes, signBytes); ok {
 			proposal.Timestamp = timestamp
-			proposal.Signature = lss.Signature
+			proposal.Signature = bytes.Clone(lss.Signature)
 		} else {
 			err = fmt.Errorf("conflicting data")
 		}
@@ -403,21 +427,24 @@ func (pv *FilePV) signProposal(chainID string, proposal *cmtproto.Proposal) erro
 	if err != nil {
 		return err
 	}
-	pv.saveSigned(height, round, step, signBytes, sig)
+	pv.saveSigned(height, round, step, signBytes, sig, nil)
 	proposal.Signature = sig
 	return nil
 }
 
-// Persist height/round/step and signature
+// Persist height/round/step and signatures in one atomic write.
 func (pv *FilePV) saveSigned(height int64, round int32, step int8,
-	signBytes []byte, sig []byte,
+	signBytes, sig, legacySig []byte,
 ) {
-	pv.LastSignState.Height = height
-	pv.LastSignState.Round = round
-	pv.LastSignState.Step = step
-	pv.LastSignState.Signature = sig
-	pv.LastSignState.SignBytes = signBytes
-	pv.LastSignState.Save()
+	state := FilePVLastSignState{
+		Height: height, Round: round, Step: step,
+		Signature:       bytes.Clone(sig),
+		LegacySignature: bytes.Clone(legacySig),
+		SignBytes:       signBytes,
+		filePath:        pv.LastSignState.filePath,
+	}
+	state.Save()
+	pv.LastSignState = state
 }
 
 //-----------------------------------------------------------------------------------------

@@ -33,6 +33,10 @@ type TrustOptions struct {
 	// particular header.
 	Height int64
 	Hash   []byte
+
+	// RequirePaired pins a native ML-DSA checkpoint. The header hash alone
+	// is identical in the legacy and native views.
+	RequirePaired bool
 }
 
 // ValidateBasic performs basic validation.

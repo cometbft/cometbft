@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cometbft/cometbft/crypto"
+	"github.com/cometbft/cometbft/crypto/ed25519"
 	"github.com/cometbft/cometbft/crypto/merkle"
 	"github.com/cometbft/cometbft/crypto/tmhash"
 	"github.com/cometbft/cometbft/libs/bits"
@@ -302,6 +303,14 @@ func TestMaxCommitBytes(t *testing.T) {
 	pb := commit.ToProto()
 
 	assert.EqualValues(t, MaxCommitBytes(1), int64(pb.Size()))
+
+	// Paired commits reserve the extra protobuf field only while it is required.
+	val := pairedTestSigner(t, ed25519.GenPrivKey(), 10).ExtractIntoValidator(1)
+	vals := NewValidatorSet([]*Validator{val})
+	pb.Signatures[0].LegacySignature = make([]byte, ed25519.SignatureSize)
+	maxBytes := MaxOverheadForBlock + MaxHeaderBytes + int64(pb.Size())
+	require.EqualValues(t, 0, vals.MaxDataBytes(maxBytes, 0, 9))
+	require.Equal(t, MaxDataBytes(maxBytes, 0, 1), vals.MaxDataBytes(maxBytes, 0, 10))
 
 	// check the upper bound of the commit size
 	for i := 1; i < MaxVotesCount; i++ {

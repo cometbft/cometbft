@@ -8,11 +8,22 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	cryptomocks "github.com/cometbft/cometbft/crypto/mocks"
 	cmtmath "github.com/cometbft/cometbft/libs/math"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	cmttime "github.com/cometbft/cometbft/types/time"
 )
+
+func pairedTestSigner(t *testing.T, legacy ed25519.PrivKey, disableHeight int64) MockPV {
+	t.Helper()
+	primary, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
+	key, err := mldsa65.NewPairedPrivKey(primary, legacy, disableHeight)
+	require.NoError(t, err)
+	return NewMockPVWithParams(key, false, false)
+}
 
 // Check VerifyCommit, VerifyCommitLight and VerifyCommitLightTrusting basic
 // verification.
@@ -566,4 +577,129 @@ func TestValidation_verifyCommitSingle_UsesCache(t *testing.T) {
 	mockValPubkeys[2].AssertNotCalled(t, "VerifySignature")
 	mockValPubkeys[3].AssertNotCalled(t, "VerifySignature")
 	mockValPubkeys[4].AssertNotCalled(t, "VerifySignature")
+}
+
+func TestPairedPrecommitVerification(t *testing.T) {
+	const chainID = "test"
+	const height int64 = 9
+	legacy := ed25519.GenPrivKey()
+	signer := pairedTestSigner(t, legacy, height+1)
+	other := pairedTestSigner(t, ed25519.GenPrivKey(), height+1)
+	vals := NewValidatorSet([]*Validator{signer.ExtractIntoValidator(3), other.ExtractIntoValidator(1)})
+	blockID := makeBlockIDRandom()
+	set := NewExtendedVoteSet(chainID, height, 0, cmtproto.PrecommitType, vals)
+	for i, pv := range []MockPV{signer, other} {
+		id := blockID
+		if i == 1 {
+			id = BlockID{} // Nil precommits need a legacy signature too.
+		}
+		vote := MakeVoteNoError(t, pv, chainID, int32(i), height, 0, cmtproto.PrecommitType, id, cmttime.Now())
+		require.Len(t, vote.LegacySignature, ed25519.SignatureSize)
+		require.NoError(t, vote.ValidateBasic())
+		v, err := VoteFromProto(vote.ToProto())
+		require.NoError(t, err)
+		require.Equal(t, vote, v)
+
+		bad := vote.Copy()
+		bad.LegacySignature = nil
+		require.NoError(t, bad.Verify(chainID, vals.Validators[i].PubKey))
+		_, err = set.AddVote(bad)
+		require.ErrorIs(t, err, ErrVoteInvalidSignature)
+		bad.LegacySignature = make([]byte, ed25519.SignatureSize-1)
+		require.Error(t, bad.ValidateBasic())
+		bad.LegacySignature = make([]byte, ed25519.SignatureSize)
+		_, err = set.AddVote(bad)
+		require.ErrorIs(t, err, ErrVoteInvalidSignature)
+		// Even a valid signature by this validator cannot attest another chain's vote.
+		bad.LegacySignature, err = pv.PrivKey.(mldsa65.PairedPrivKey).SignLegacy(height, VoteSignBytes("other", vote.ToProto()))
+		require.NoError(t, err)
+		_, err = set.AddVote(bad)
+		require.ErrorIs(t, err, ErrVoteInvalidSignature)
+		bad.LegacySignature = vote.LegacySignature
+		bad.Signature = vote.LegacySignature
+		_, err = set.AddVote(bad)
+		require.ErrorIs(t, err, ErrVoteInvalidSignature)
+		require.Nil(t, set.GetByIndex(int32(i)))
+		added, err := set.AddVote(vote)
+		require.NoError(t, err)
+		require.True(t, added)
+	}
+	ext := set.MakeExtendedCommit(ABCIParams{VoteExtensionsEnableHeight: 1})
+	ext, err := ExtendedCommitFromProto(ext.ToProto())
+	require.NoError(t, err)
+	require.NoError(t, vals.VerifyCommitExtended(chainID, blockID, height, ext))
+	require.True(t, ext.ToExtendedVoteSet(chainID, vals).HasAll())
+	commit, err := CommitFromProto(ext.ToCommit().ToProto())
+	require.NoError(t, err)
+	require.NoError(t, vals.VerifyCommit(chainID, blockID, height, commit))
+	require.True(t, commit.ToVoteSet(chainID, vals).HasAll())
+	require.True(t, legacy.PubKey().VerifySignature(commit.VoteSignBytes(chainID, 0), commit.Signatures[0].LegacySignature))
+
+	for i := range commit.Signatures {
+		bad := commit.Clone()
+		bad.Signatures[i].LegacySignature = nil
+		require.ErrorIs(t, vals.VerifyCommit(chainID, blockID, height, bad), ErrVoteInvalidSignature)
+		require.NoError(t, vals.VerifyCommitLightAllSignatures(chainID, blockID, height, bad))
+		bad.Signatures[i].LegacySignature = commit.Signatures[1-i].LegacySignature
+		require.ErrorIs(t, vals.VerifyCommit(chainID, blockID, height, bad), ErrVoteInvalidSignature)
+		bad.Signatures[i].LegacySignature = commit.Signatures[i].LegacySignature
+		bad.Signatures[i].Signature = bad.Signatures[i].LegacySignature
+		require.Error(t, vals.VerifyCommit(chainID, blockID, height, bad))
+		bad.Signatures[i] = NewCommitSigAbsent()
+		bad.Signatures[i].LegacySignature = commit.Signatures[i].LegacySignature
+		require.Error(t, bad.ValidateBasic())
+		require.Error(t, vals.VerifyCommit(chainID, blockID, height, bad))
+	}
+}
+
+func TestLegacySignatureRejectedOutsideCompatibilityWindow(t *testing.T) {
+	const chainID = "test"
+	for _, pv := range []MockPV{NewMockPV(), pairedTestSigner(t, ed25519.GenPrivKey(), 10)} {
+		vals := NewValidatorSet([]*Validator{pv.ExtractIntoValidator(1)})
+		for _, step := range []cmtproto.SignedMsgType{cmtproto.PrevoteType, cmtproto.PrecommitType} {
+			height := int64(10)
+			if step == cmtproto.PrevoteType {
+				height--
+			}
+			vote := MakeVoteNoError(t, pv, chainID, 0, height, 0, step, makeBlockIDRandom(), cmttime.Now())
+			require.Empty(t, vote.LegacySignature)
+			bad := vote.Copy()
+			bad.LegacySignature = make([]byte, ed25519.SignatureSize)
+			set := NewExtendedVoteSet(chainID, height, 0, step, vals)
+			_, err := set.AddVote(bad)
+			require.Error(t, err)
+			_, err = set.AddVote(vote)
+			require.NoError(t, err)
+			if step == cmtproto.PrevoteType {
+				require.Error(t, bad.ValidateBasic())
+				continue
+			}
+			commit := &Commit{Height: height, BlockID: vote.BlockID, Signatures: []CommitSig{vote.CommitSig()}}
+			require.NoError(t, vals.VerifyCommit(chainID, vote.BlockID, height, commit))
+			commit.Signatures[0] = bad.CommitSig()
+			require.Error(t, vals.VerifyCommit(chainID, vote.BlockID, height, commit))
+		}
+	}
+}
+
+func TestPairedKeyRotationDoesNotReuseCachedSignature(t *testing.T) {
+	const chainID = "test"
+	legacy := ed25519.GenPrivKey()
+	old := pairedTestSigner(t, legacy, 0)
+	next := pairedTestSigner(t, legacy, 0)
+	other := pairedTestSigner(t, ed25519.GenPrivKey(), 0)
+	trusted := NewValidatorSet([]*Validator{old.ExtractIntoValidator(3), other.ExtractIntoValidator(2)})
+	current := NewValidatorSet([]*Validator{next.ExtractIntoValidator(3), other.ExtractIntoValidator(2)})
+	set := NewVoteSet(chainID, 1, 0, cmtproto.PrecommitType, current)
+	blockID := makeBlockIDRandom()
+	ext, err := MakeExtCommit(blockID, 1, 0, set, []PrivValidator{next, other}, cmttime.Now(), false)
+	require.NoError(t, err)
+	commit := ext.ToCommit()
+	cache := NewSignatureCache()
+	trust := cmtmath.Fraction{Numerator: 1, Denominator: 3}
+	require.NoError(t, trusted.VerifyCommitLightTrustingWithCache(chainID, commit, trust, cache))
+	require.Equal(t, 1, cache.Len()) // Only the unchanged key contributes to trusted overlap.
+	require.Error(t, trusted.VerifyCommitLightTrustingAllSignatures(chainID, commit, trust))
+	require.NoError(t, current.VerifyCommitLightWithCache(chainID, blockID, 1, commit, cache))
+	require.Error(t, trusted.VerifyCommitLightWithCache(chainID, blockID, 1, commit, cache))
 }

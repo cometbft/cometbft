@@ -66,6 +66,20 @@ func (evpool *Pool) verify(evidence types.Evidence) error {
 		trustedHeader := commonHeader
 		// in the case of lunatic the trusted header is different to the common header
 		if evidence.Height() != ev.ConflictingBlock.Height {
+			// A pre-activation common set cannot authenticate a later paired
+			// commit. A legacy RPC projection can look valid to both Ed25519
+			// checks, so determine the signing mode from local state.
+			if !commonVals.IsPaired() && (state.Validators.IsPaired() || state.NextValidators.IsPaired()) {
+				// For a forward attack use the last scheduled validator set.
+				h := min(ev.ConflictingBlock.Height, state.LastBlockHeight+2)
+				vals, err := evpool.stateDB.LoadValidators(h)
+				if err != nil {
+					return err
+				}
+				if vals.IsPaired() {
+					return errors.New("light client attack evidence cannot skip paired validator activation")
+				}
+			}
 			trustedHeader, err = getSignedHeader(evpool.blockStore, ev.ConflictingBlock.Height)
 			if err != nil {
 				// FIXME: This multi step process is a bit unergonomic. We may want to consider a more efficient process
@@ -118,10 +132,16 @@ func VerifyLightClientAttack(
 	// TODO: Should the current time and trust period be used in this method?
 	// If not, why were the parameters present?
 
+	// During compatibility, the Ed25519 projection has exactly the same
+	// ValidatorsHash. Require the native certificate for evidence.
+	if commonVals.IsPaired() != e.ConflictingBlock.ValidatorSet.IsPaired() {
+		return errors.New("conflicting validator set uses a different consensus signature scheme")
+	}
+
 	// In the case of lunatic attack there will be a different commonHeader height. Therefore the node perform a single
 	// verification jump between the common header and the conflicting one
 	if commonHeader.Height != e.ConflictingBlock.Height {
-		err := commonVals.VerifyCommitLightTrustingAllSignatures(trustedHeader.ChainID, e.ConflictingBlock.Commit, light.DefaultTrustLevel)
+		err := commonVals.VerifyCommitLightTrustingAllSignatures(trustedHeader.ChainID, e.CommitForCommonKeys(commonVals), light.DefaultTrustLevel)
 		if err != nil {
 			return fmt.Errorf("skipping verification of conflicting block failed: %w", err)
 		}
@@ -130,6 +150,8 @@ func VerifyLightClientAttack(
 	} else if e.ConflictingHeaderIsInvalid(trustedHeader.Header) {
 		return errors.New("common height is the same as conflicting block height so expected the conflicting" +
 			" block to be correctly derived yet it wasn't")
+	} else if commonVals.IsPaired() && !bytes.Equal(commonVals.Hash(), e.ConflictingBlock.ValidatorSet.Hash()) {
+		return errors.New("conflicting block has different paired keys at the common height")
 	}
 
 	// Verify that the 2/3+ commits from the conflicting validator set were for the conflicting header
@@ -166,6 +188,9 @@ func VerifyLightClientAttack(
 //   - the block ID's must be different
 //   - The signatures must both be valid
 func VerifyDuplicateVote(e *types.DuplicateVoteEvidence, chainID string, valSet *types.ValidatorSet) error {
+	if len(e.VoteA.LegacySignature) != 0 || len(e.VoteB.LegacySignature) != 0 {
+		return errors.New("legacy signatures are not part of duplicate vote evidence")
+	}
 	_, val := valSet.GetByAddress(e.VoteA.ValidatorAddress)
 	if val == nil {
 		return fmt.Errorf("address %X was not a validator at height %d", e.VoteA.ValidatorAddress, e.Height())
@@ -284,6 +309,10 @@ func validateABCIEvidence(
 				"byzantine validator at index %d has address %X that does not match pubkey address %X",
 				idx, evByz.Address, evByz.PubKey.Address(),
 			)
+		}
+		// A paired validator retains its address across ML-DSA key rotations.
+		if commonVals.IsPaired() && !val.PubKey.Equals(evByz.PubKey) {
+			return fmt.Errorf("byzantine validator at index %d has an unexpected paired key", idx)
 		}
 	}
 

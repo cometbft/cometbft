@@ -8,6 +8,7 @@ import (
 
 	"github.com/cometbft/cometbft/crypto/bls12381"
 	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	"github.com/cometbft/cometbft/crypto/secp256k1"
 	"github.com/cometbft/cometbft/crypto/secp256k1eth"
 )
@@ -65,6 +66,31 @@ func TestPubKeyToFromProto(t *testing.T) {
 		_, err = PubKeyToProto(bls12381.PubKey{})
 		assert.Error(t, err)
 	}
+}
+
+func TestPairedKeyProtoRoundTrip(t *testing.T) {
+	primary, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
+	private, err := mldsa65.NewPairedPrivKey(primary, ed25519.GenPrivKey(), 20)
+	require.NoError(t, err)
+	pub := private.PubKey()
+	pb, err := PubKeyToProto(pub)
+	require.NoError(t, err)
+	require.Equal(t, pub.Bytes(), pb.GetMldsa65Ed25519())
+
+	bz, err := pb.Marshal()
+	require.NoError(t, err)
+	pb.Reset()
+	require.NoError(t, pb.Unmarshal(bz))
+	got, err := PubKeyFromProto(pb)
+	require.NoError(t, err)
+	require.True(t, pub.Equals(got))
+
+	got, err = PubKeyFromTypeAndBytes(pub.Type(), pub.Bytes())
+	require.NoError(t, err)
+	require.True(t, pub.Equals(got))
+	_, err = PubKeyFromTypeAndBytes(pub.Type(), pub.Bytes()[1:])
+	require.ErrorAs(t, err, &ErrInvalidKeyLen{})
 }
 
 func TestSecp256k1EthProtoRoundTrip(t *testing.T) {

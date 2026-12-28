@@ -180,8 +180,16 @@ func (c *Local) Commit(_ context.Context, height *int64) (*ctypes.ResultCommit, 
 	return c.env.Commit(c.ctx, height)
 }
 
+func (c *Local) PQCommit(_ context.Context, height *int64) (*ctypes.ResultCommit, error) {
+	return c.env.PQCommit(c.ctx, height)
+}
+
 func (c *Local) Validators(_ context.Context, height *int64, page, perPage *int) (*ctypes.ResultValidators, error) {
 	return c.env.Validators(c.ctx, height, page, perPage)
+}
+
+func (c *Local) PQValidators(_ context.Context, height *int64, page, perPage *int) (*ctypes.ResultValidators, error) {
+	return c.env.PQValidators(c.ctx, height, page, perPage)
 }
 
 func (c *Local) Tx(_ context.Context, hash []byte, prove bool) (*ctypes.ResultTx, error) {

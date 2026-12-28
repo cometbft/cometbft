@@ -11,6 +11,7 @@ import (
 	"github.com/cometbft/cometbft/light/provider"
 	rpcclient "github.com/cometbft/cometbft/rpc/client"
 	rpchttp "github.com/cometbft/cometbft/rpc/client/http"
+	ctypes "github.com/cometbft/cometbft/rpc/core/types"
 	"github.com/cometbft/cometbft/types"
 )
 
@@ -28,12 +29,31 @@ var (
 type http struct {
 	chainID string
 	client  rpcclient.RemoteClient
+	paired  PairedClient
+}
+
+// PairedClient supplies native certificates and keys without projecting them
+// to the legacy Ed25519 RPC representation.
+type PairedClient interface {
+	rpcclient.RemoteClient
+	PQCommit(context.Context, *int64) (*ctypes.ResultCommit, error)
+	PQValidators(context.Context, *int64, *int, *int) (*ctypes.ResultValidators, error)
 }
 
 // New creates a HTTP provider, which is using the rpchttp.HTTP client under
 // the hood. If no scheme is provided in the remote URL, http will be used by
 // default. The 5s timeout is used for all requests.
 func New(chainID, remote string) (provider.Provider, error) {
+	return newProvider(chainID, remote, false)
+}
+
+// NewPaired requires paired keys at every requested height, including the
+// trusted checkpoint. Never retry a failed PQ request on a legacy endpoint.
+func NewPaired(chainID, remote string) (provider.Provider, error) {
+	return newProvider(chainID, remote, true)
+}
+
+func newProvider(chainID, remote string, paired bool) (provider.Provider, error) {
 	// Ensure URL scheme is set (default HTTP) when not provided.
 	if !strings.Contains(remote, "://") {
 		remote = "http://" + remote
@@ -44,7 +64,15 @@ func New(chainID, remote string) (provider.Provider, error) {
 		return nil, err
 	}
 
+	if paired {
+		return NewPairedWithClient(chainID, httpClient), nil
+	}
 	return NewWithClient(chainID, httpClient), nil
+}
+
+// NewPairedWithClient uses the native PQ endpoints of a supplied client.
+func NewPairedWithClient(chainID string, client PairedClient) provider.Provider {
+	return &http{chainID: chainID, client: client, paired: client}
 }
 
 // NewWithClient allows you to provide a custom client.
@@ -87,6 +115,9 @@ func (p *http) LightBlock(ctx context.Context, height int64) (*types.LightBlock,
 	if err != nil {
 		return nil, err
 	}
+	if p.paired != nil && !vs.IsPaired() {
+		return nil, provider.ErrBadLightBlock{Reason: fmt.Errorf("expected paired consensus keys at height %d", sh.Height)}
+	}
 
 	lb := &types.LightBlock{
 		SignedHeader: sh,
@@ -108,6 +139,10 @@ func (p *http) ReportEvidence(ctx context.Context, ev types.Evidence) error {
 }
 
 func (p *http) validatorSet(ctx context.Context, height *int64) (*types.ValidatorSet, error) {
+	fetch := p.client.Validators
+	if p.paired != nil {
+		fetch = p.paired.PQValidators
+	}
 	// Since the malicious node could report a massive number of pages, making us
 	// spend a considerable time iterating, we restrict the number of pages here.
 	// => 10000 validators max
@@ -123,7 +158,7 @@ func (p *http) validatorSet(ctx context.Context, height *int64) (*types.Validato
 OUTER_LOOP:
 	for len(vals) != total && page <= maxPages {
 		for attempt := 1; attempt <= maxRetryAttempts; attempt++ {
-			res, err := p.client.Validators(ctx, height, &page, &perPage)
+			res, err := fetch(ctx, height, &page, &perPage)
 			switch {
 			case err == nil:
 				// Validate response.
@@ -176,8 +211,12 @@ OUTER_LOOP:
 }
 
 func (p *http) signedHeader(ctx context.Context, height *int64) (*types.SignedHeader, error) {
+	fetch := p.client.Commit
+	if p.paired != nil {
+		fetch = p.paired.PQCommit
+	}
 	for attempt := 1; attempt <= maxRetryAttempts; attempt++ {
-		commit, err := p.client.Commit(ctx, height)
+		commit, err := fetch(ctx, height)
 		switch {
 		case err == nil:
 			// See https://github.com/cometbft/cometbft/issues/575

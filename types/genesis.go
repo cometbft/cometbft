@@ -61,7 +61,7 @@ func (genDoc *GenesisDoc) ValidatorHash() []byte {
 		vals[i] = NewValidator(v.PubKey, v.Power)
 	}
 	vset := NewValidatorSet(vals)
-	return vset.Hash()
+	return vset.HashForHeight(genDoc.InitialHeight)
 }
 
 // ValidateAndComplete checks that all necessary fields are present
@@ -86,16 +86,28 @@ func (genDoc *GenesisDoc) ValidateAndComplete() error {
 		return err
 	}
 
+	vals := &ValidatorSet{}
 	for i, v := range genDoc.Validators {
 		if v.Power == 0 {
 			return fmt.Errorf("the genesis file cannot contain validators with no voting power: %v", v)
 		}
+		if v.PubKey == nil {
+			return errors.New("missing genesis validator key")
+		}
+		if v.PubKey.Type() == ABCIPubKeyTypeMlDsa65Ed25519 && !IsValidPubkeyType(genDoc.ConsensusParams.Validator, v.PubKey.Type()) {
+			return errors.New("paired validator keys must be enabled in genesis consensus parameters")
+		}
+		vals.Validators = append(vals.Validators, NewValidator(v.PubKey, v.Power))
 		if len(v.Address) > 0 && !bytes.Equal(v.PubKey.Address(), v.Address) {
 			return fmt.Errorf("incorrect address for validator %v in the genesis file, should be %v", v, v.PubKey.Address())
 		}
 		if len(v.Address) == 0 {
 			genDoc.Validators[i].Address = v.PubKey.Address()
 		}
+	}
+
+	if err := vals.validatePairedKeys(); err != nil {
+		return err
 	}
 
 	if genDoc.GenesisTime.IsZero() {

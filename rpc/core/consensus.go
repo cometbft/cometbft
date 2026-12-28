@@ -19,6 +19,25 @@ import (
 //
 // More: https://docs.cometbft.com/v0.38/spec/rpc/#validators
 func (env *Environment) Validators(
+	ctx *rpctypes.Context,
+	heightPtr *int64,
+	pagePtr, perPagePtr *int,
+) (*ctypes.ResultValidators, error) {
+	result, err := env.PQValidators(ctx, heightPtr, pagePtr, perPagePtr)
+	if err != nil {
+		return nil, err
+	}
+	// Preserve pagination and index alignment without mutating the stored set.
+	view := make([]*types.Validator, len(result.Validators))
+	for i, val := range result.Validators {
+		view[i] = val.LegacyValidator(result.BlockHeight)
+	}
+	result.Validators = view
+	return result, nil
+}
+
+// PQValidators returns a page of native consensus keys in commit order.
+func (env *Environment) PQValidators(
 	_ *rpctypes.Context,
 	heightPtr *int64,
 	pagePtr, perPagePtr *int,

@@ -19,6 +19,13 @@ type PrivValidator interface {
 	SignProposal(chainID string, proposal *cmtproto.Proposal) error
 }
 
+// LegacyPrecommitSigner is implemented by private keys that also sign canonical
+// precommits for legacy light clients. A nil signature means legacy signing has
+// been disabled at this height.
+type LegacyPrecommitSigner interface {
+	SignLegacy(height int64, signBytes []byte) ([]byte, error)
+}
+
 type PrivValidatorsByAddress []PrivValidator
 
 func (pvs PrivValidatorsByAddress) Len() int {
@@ -81,7 +88,13 @@ func (pv MockPV) SignVote(chainID string, vote *cmtproto.Vote) error {
 	if err != nil {
 		return err
 	}
-	vote.Signature = sig
+	var legacySig []byte
+	if paired, ok := pv.PrivKey.(LegacyPrecommitSigner); ok && vote.Type == cmtproto.PrecommitType {
+		legacySig, err = paired.SignLegacy(vote.Height, signBytes)
+		if err != nil {
+			return err
+		}
+	}
 
 	var extSig []byte
 	// We only sign vote extensions for non-nil precommits
@@ -94,6 +107,8 @@ func (pv MockPV) SignVote(chainID string, vote *cmtproto.Vote) error {
 	} else if len(vote.Extension) > 0 {
 		return errors.New("unexpected vote extension - vote extensions are only allowed in non-nil precommits")
 	}
+	vote.Signature = sig
+	vote.LegacySignature = legacySig
 	vote.ExtensionSignature = extSig
 	return nil
 }

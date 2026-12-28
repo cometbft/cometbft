@@ -66,6 +66,9 @@ func NewLightClientStateProvider(
 			return nil, fmt.Errorf("failed to set up RPC client: %w", err)
 		}
 		provider := lighthttp.NewWithClient(chainID, client)
+		if trustOptions.RequirePaired {
+			provider = lighthttp.NewPairedWithClient(chainID, client)
+		}
 		providers = append(providers, provider)
 		// We store the RPC addresses keyed by provider, so we can find the address of the primary
 		// provider used by the light client and use it to fetch consensus parameters.
@@ -117,6 +120,13 @@ func (s *lightClientStateProvider) Commit(ctx context.Context, height uint64) (*
 	header, err := s.lc.VerifyLightBlockAtHeight(ctx, int64(height), time.Now())
 	if err != nil {
 		return nil, err
+	}
+	// A light verifier needs only a quorum of primary signatures. Consensus
+	// will reuse this commit, so also authenticate every legacy attachment.
+	if header.ValidatorSet.IsPaired() {
+		if err := header.ValidatorSet.VerifyCommit(header.ChainID, header.Commit.BlockID, header.Height, header.Commit); err != nil {
+			return nil, fmt.Errorf("invalid paired state sync commit: %w", err)
+		}
 	}
 	return header.Commit, nil
 }

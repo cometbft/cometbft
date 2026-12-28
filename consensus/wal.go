@@ -17,17 +17,15 @@ import (
 	cmtos "github.com/cometbft/cometbft/libs/os"
 	"github.com/cometbft/cometbft/libs/service"
 	cmtcons "github.com/cometbft/cometbft/proto/tendermint/consensus"
+	"github.com/cometbft/cometbft/types"
 	cmterrors "github.com/cometbft/cometbft/types/errors"
 	cmttime "github.com/cometbft/cometbft/types/time"
 )
 
-const (
-	// time.Time + max consensus msg size
-	maxMsgSizeBytes = maxMsgSize + 24
+// The largest WAL entry can be a precommit with a full vote extension.
+var maxMsgSizeBytes = uint32(types.MaxVoteMessageSize)
 
-	// how often the WAL should be sync'd during period sync'ing
-	walDefaultFlushInterval = 2 * time.Second
-)
+const walDefaultFlushInterval = 2 * time.Second
 
 //--------------------------------------------------------
 // types and functions for savings consensus messages

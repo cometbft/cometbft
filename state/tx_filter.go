@@ -12,11 +12,16 @@ func TxPreCheck(state State) mempl.PreCheckFunc {
 	if maxBytes == -1 {
 		maxBytes = int64(types.MaxBlockSizeBytes)
 	}
-	maxDataBytes := types.MaxDataBytesNoEvidence(
-		maxBytes,
-		state.Validators.Size(),
-	)
-	return mempl.PreCheckMaxBytes(maxDataBytes)
+	return mempl.PreCheckMaxBytes(state.maxDataBytes(maxBytes, 0))
+}
+
+// The last commit is signed at the preceding height. Account for its
+// attachments even in the first block after the compatibility window closes.
+func (state State) maxDataBytes(maxBytes, evidenceBytes int64) int64 {
+	if state.LastValidators.IsPaired() {
+		return state.LastValidators.MaxDataBytes(maxBytes, evidenceBytes, state.LastBlockHeight)
+	}
+	return types.MaxDataBytes(maxBytes, evidenceBytes, state.Validators.Size())
 }
 
 // TxPostCheck returns a function to filter transactions after processing.

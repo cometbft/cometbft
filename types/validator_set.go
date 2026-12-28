@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/cometbft/cometbft/crypto/merkle"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	"github.com/cometbft/cometbft/crypto/tmhash"
 	cmtmath "github.com/cometbft/cometbft/libs/math"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
@@ -75,17 +77,27 @@ type ValidatorSet struct {
 // MaxVotesCount - commits by a validator set larger than this will fail
 // validation.
 func NewValidatorSet(valz []*Validator) *ValidatorSet {
+	vals, err := NewValidatorSetChecked(valz)
+	if err != nil {
+		panic(fmt.Sprintf("Cannot create validator set: %v", err))
+	}
+	return vals
+}
+
+// NewValidatorSetChecked returns validation errors for an initial set supplied
+// by the application, including inconsistent paired validator registrations.
+func NewValidatorSetChecked(valz []*Validator) (*ValidatorSet, error) {
 	vals := &ValidatorSet{
 		allKeysHaveSameType: true,
 	}
 	err := vals.updateWithChangeSet(valz, false)
 	if err != nil {
-		panic(fmt.Sprintf("Cannot create validator set: %v", err))
+		return nil, err
 	}
 	if len(valz) > 0 {
 		vals.IncrementProposerPriority(1)
 	}
-	return vals
+	return vals, nil
 }
 
 func (vals *ValidatorSet) ValidateBasic() error {
@@ -103,8 +115,14 @@ func (vals *ValidatorSet) ValidateBasic() error {
 		return fmt.Errorf("proposer failed validate basic, error: %w", err)
 	}
 
+	if err := vals.validatePairedKeys(); err != nil {
+		return err
+	}
 	for _, val := range vals.Validators {
 		if bytes.Equal(val.Address, vals.Proposer.Address) {
+			if (vals.IsPaired() || vals.Proposer.PubKey.Type() == mldsa65.PairedKeyType) && !val.PubKey.Equals(vals.Proposer.PubKey) {
+				return errors.New("proposer consensus key does not match validator")
+			}
 			return nil
 		}
 	}
@@ -115,6 +133,60 @@ func (vals *ValidatorSet) ValidateBasic() error {
 // IsNilOrEmpty returns true if validator set is nil or empty.
 func (vals *ValidatorSet) IsNilOrEmpty() bool {
 	return vals == nil || len(vals.Validators) == 0
+}
+
+// IsPaired reports whether a validated set uses ML-DSA consensus with
+// Ed25519 validator identities. Activation applies to the entire set at once.
+func (vals *ValidatorSet) IsPaired() bool {
+	if vals.IsNilOrEmpty() || vals.Validators[0] == nil {
+		return false
+	}
+	_, ok := vals.Validators[0].PubKey.(mldsa65.PairedPubKey)
+	return ok
+}
+
+// LegacyCommitEnabled reports whether every participating validator must
+// attach a compatibility signature to its precommit at height.
+func (vals *ValidatorSet) LegacyCommitEnabled(height int64) bool {
+	return vals.IsPaired() && vals.Validators[0].PubKey.(mldsa65.PairedPubKey).LegacyEnabled(height)
+}
+
+// CanonicalVote contains neither address nor index. Reusing one primary key
+// for two Ed25519 identities would let a single signature count twice.
+func (vals *ValidatorSet) validatePairedKeys() error {
+	var primaryKeys, addresses map[string]struct{}
+	var disableHeight int64
+	isPaired := vals.IsPaired()
+	for i, val := range vals.Validators {
+		key, paired := val.PubKey.(mldsa65.PairedPubKey)
+		if paired != isPaired {
+			return errors.New("paired and unpaired validators cannot be mixed")
+		}
+		if !paired {
+			continue
+		}
+		if i == 0 {
+			primaryKeys = make(map[string]struct{}, vals.Size())
+			addresses = make(map[string]struct{}, vals.Size())
+			disableHeight = key.LegacyCommitDisableHeight()
+		}
+		if key.LegacyCommitDisableHeight() != disableHeight {
+			return errors.New("paired validators must agree on the legacy commit disable height")
+		}
+		pk := string(key.Primary().Bytes())
+		if len(pk) != mldsa65.PubKeySize {
+			return errors.New("missing ML-DSA-65 validator key")
+		}
+		if _, ok := primaryKeys[pk]; ok {
+			return errors.New("duplicate ML-DSA-65 validator key")
+		}
+		if _, ok := addresses[string(val.Address)]; ok {
+			return errors.New("duplicate paired validator address")
+		}
+		primaryKeys[pk] = struct{}{}
+		addresses[string(val.Address)] = struct{}{}
+	}
+	return nil
 }
 
 // CopyIncrementProposerPriority increments ProposerPriority and updates the
@@ -390,6 +462,20 @@ func (vals *ValidatorSet) Hash() []byte {
 	bzs := make([][]byte, len(vals.Validators))
 	for i, val := range vals.Validators {
 		bzs[i] = val.Bytes()
+	}
+	return merkle.HashFromByteSlices(bzs)
+}
+
+// HashForHeight returns the header's validator root. While legacy clients
+// are supported each leaf contains exactly the Ed25519 key and voting power.
+// Hash always binds the full consensus keys, including the disable height.
+func (vals *ValidatorSet) HashForHeight(height int64) []byte {
+	if !vals.LegacyCommitEnabled(height) {
+		return vals.Hash()
+	}
+	bzs := make([][]byte, vals.Size())
+	for i, val := range vals.Validators {
+		bzs[i] = val.LegacyValidator(height).Bytes()
 	}
 	return merkle.HashFromByteSlices(bzs)
 }
@@ -686,9 +772,18 @@ func (vals *ValidatorSet) updateWithChangeSet(changes []*Validator, allowDeletes
 	// Compute the priorities for updates.
 	computeNewPriorities(updates, vals, tvpAfterUpdatesBeforeRemovals)
 
-	// Apply updates and removals.
-	vals.applyUpdates(updates)
-	vals.applyRemovals(deletes)
+	// applyUpdates sorts its input. Validate the resulting key bindings
+	// before mutating the original set, even when replacing existing keys.
+	candidate := ValidatorSet{Validators: slices.Clone(vals.Validators)}
+	candidate.applyUpdates(updates)
+	candidate.applyRemovals(deletes)
+	if err := candidate.validatePairedKeys(); err != nil {
+		return err
+	}
+	if vals.IsPaired() && !candidate.IsPaired() {
+		return errors.New("cannot downgrade paired consensus keys")
+	}
+	vals.Validators = candidate.Validators
 
 	// Should go after additions.
 	vals.checkAllKeysHaveSameType()
@@ -702,6 +797,15 @@ func (vals *ValidatorSet) updateWithChangeSet(changes []*Validator, allowDeletes
 	vals.shiftByAvgProposerPriority()
 
 	sort.Sort(ValidatorsByVotingPower(vals.Validators))
+
+	// A primary key rotation preserves the Ed25519 address. Refresh the
+	// cached proposer so it cannot authenticate a proposal with the old key.
+	if vals.IsPaired() && vals.Proposer != nil {
+		_, vals.Proposer = vals.GetByAddressMut(vals.Proposer.Address)
+		if vals.Proposer == nil {
+			vals.Proposer = vals.findProposer()
+		}
+	}
 
 	return nil
 }
@@ -1062,6 +1166,9 @@ func ValidatorSetFromExistingValidators(valz []*Validator) (*ValidatorSet, error
 
 	vals := &ValidatorSet{
 		Validators: valz,
+	}
+	if err := vals.validatePairedKeys(); err != nil {
+		return nil, err
 	}
 	vals.checkAllKeysHaveSameType()
 	vals.Proposer = vals.findPreviousProposer()

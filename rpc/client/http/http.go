@@ -479,12 +479,21 @@ func (c *baseRPCClient) HeaderByHash(ctx context.Context, hash bytes.HexBytes) (
 }
 
 func (c *baseRPCClient) Commit(ctx context.Context, height *int64) (*ctypes.ResultCommit, error) {
+	return c.commit(ctx, "commit", height)
+}
+
+// PQCommit fetches the native consensus signatures and paired validator commitments.
+func (c *baseRPCClient) PQCommit(ctx context.Context, height *int64) (*ctypes.ResultCommit, error) {
+	return c.commit(ctx, "pq_commit", height)
+}
+
+func (c *baseRPCClient) commit(ctx context.Context, method string, height *int64) (*ctypes.ResultCommit, error) {
 	result := new(ctypes.ResultCommit)
 	params := make(map[string]any)
 	if height != nil {
 		params["height"] = height
 	}
-	_, err := c.caller.Call(ctx, "commit", params, result)
+	_, err := c.caller.Call(ctx, method, params, result)
 	if err != nil {
 		return nil, err
 	}
@@ -567,6 +576,19 @@ func (c *baseRPCClient) Validators(
 	page,
 	perPage *int,
 ) (*ctypes.ResultValidators, error) {
+	return c.validators(ctx, "validators", height, page, perPage)
+}
+
+// PQValidators fetches the native validator keys in commit order.
+func (c *baseRPCClient) PQValidators(
+	ctx context.Context, height *int64, page, perPage *int,
+) (*ctypes.ResultValidators, error) {
+	return c.validators(ctx, "pq_validators", height, page, perPage)
+}
+
+func (c *baseRPCClient) validators(
+	ctx context.Context, method string, height *int64, page, perPage *int,
+) (*ctypes.ResultValidators, error) {
 	result := new(ctypes.ResultValidators)
 	params := make(map[string]any)
 	if page != nil {
@@ -578,7 +600,7 @@ func (c *baseRPCClient) Validators(
 	if height != nil {
 		params["height"] = height
 	}
-	_, err := c.caller.Call(ctx, "validators", params, result)
+	_, err := c.caller.Call(ctx, method, params, result)
 	if err != nil {
 		return nil, err
 	}

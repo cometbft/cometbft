@@ -24,7 +24,7 @@ func NewHTTPClient(
 	trustedStore store.Store,
 	options ...Option,
 ) (*Client, error) {
-	providers, err := providersFromAddresses(append(witnessesAddresses, primaryAddress), chainID)
+	providers, err := providersFromAddresses(append(witnessesAddresses, primaryAddress), chainID, trustedStore, trustOptions.RequirePaired)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +53,7 @@ func NewHTTPClientFromTrustedStore(
 	trustedStore store.Store,
 	options ...Option,
 ) (*Client, error) {
-	providers, err := providersFromAddresses(append(witnessesAddresses, primaryAddress), chainID)
+	providers, err := providersFromAddresses(append(witnessesAddresses, primaryAddress), chainID, trustedStore, false)
 	if err != nil {
 		return nil, err
 	}
@@ -67,10 +67,28 @@ func NewHTTPClientFromTrustedStore(
 		options...)
 }
 
-func providersFromAddresses(addrs []string, chainID string) ([]provider.Provider, error) {
+func providersFromAddresses(addrs []string, chainID string, trustedStore store.Store, paired bool) ([]provider.Provider, error) {
+	// Stay on the native endpoints when resuming a paired checkpoint.
+	if !paired {
+		height, err := trustedStore.LastLightBlockHeight()
+		if err != nil {
+			return nil, err
+		}
+		if height > 0 {
+			block, err := trustedStore.LightBlock(height)
+			if err != nil {
+				return nil, err
+			}
+			paired = block.ValidatorSet.IsPaired()
+		}
+	}
+	newProvider := http.New
+	if paired {
+		newProvider = http.NewPaired
+	}
 	providers := make([]provider.Provider, len(addrs))
 	for idx, address := range addrs {
-		p, err := http.New(chainID, address)
+		p, err := newProvider(chainID, address)
 		if err != nil {
 			return nil, err
 		}

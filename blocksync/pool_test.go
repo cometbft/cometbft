@@ -149,7 +149,7 @@ func TestBlockPoolBasic(t *testing.T) {
 			}
 			first, second, _ := pool.PeekTwoBlocks()
 			if first != nil && second != nil {
-				pool.PopRequest()
+				pool.PopRequest(first.Time)
 			} else {
 				time.Sleep(1 * time.Second)
 			}
@@ -233,7 +233,7 @@ func TestBlockPoolTimeout(t *testing.T) {
 			}
 			first, second, _ := pool.PeekTwoBlocks()
 			if first != nil && second != nil {
-				pool.PopRequest()
+				pool.PopRequest(first.Time)
 			} else {
 				time.Sleep(1 * time.Second)
 			}
@@ -428,7 +428,7 @@ func TestBlockPoolMaliciousNode(t *testing.T) {
 						// Second block is fake
 						pool.RemovePeerAndRedoAllPeerRequests(second.Height)
 					} else {
-						pool.PopRequest()
+						pool.PopRequest(first.Time)
 					}
 				}
 			}
@@ -543,7 +543,7 @@ func TestBlockPoolMaliciousNodeMaxInt64(t *testing.T) {
 						// Second block is fake
 						pool.RemovePeerAndRedoAllPeerRequests(second.Height)
 					} else {
-						pool.PopRequest()
+						pool.PopRequest(first.Time)
 					}
 				}
 			}
@@ -631,13 +631,44 @@ func TestBlockPoolMaxPeerHeightRefreshesOnPopRequest(t *testing.T) {
 			nil, r.peerID,
 		)
 		pool.mtx.Unlock()
-		pool.PopRequest()
+		pool.PopRequest(time.Now())
 	}
 
 	// pool.height is now 15, so B (base=15) becomes eligible and must lift
 	// maxPeerHeight to its advertised height without B re-sending status.
 	require.EqualValues(t, 100, pool.MaxPeerHeight(),
 		"peer B must contribute to maxPeerHeight once pool.height reaches its base")
+}
+
+// TestPopRequestAfterPeerRemoved is a regression test for a peer that leaves
+// while the caller verifies the block it sent.
+func TestPopRequestAfterPeerRemoved(t *testing.T) {
+	requestsCh := make(chan BlockRequest, 10)
+	errorsCh := make(chan peerError, 10)
+
+	pool := NewBlockPool(1, requestsCh, errorsCh, 1*time.Second)
+	pool.SetLogger(log.TestingLogger())
+	require.NoError(t, pool.Start())
+	t.Cleanup(func() { _ = pool.Stop() })
+
+	pool.SetPeerRange("A", 1, 2)
+	for range 2 {
+		req := <-requestsCh
+		block := &types.Block{Header: types.Header{Height: req.Height, Time: time.Now()}}
+		require.NoError(t, pool.AddBlock(req.PeerID, block, nil, 123))
+	}
+	first, second, _ := pool.PeekTwoBlocks()
+	require.NotNil(t, first)
+	require.NotNil(t, second)
+
+	pool.RemovePeer("A")
+	require.Eventually(t, func() bool {
+		block, _, _ := pool.PeekTwoBlocks()
+		return block == nil
+	}, time.Second, time.Millisecond)
+
+	pool.PopRequest(first.Time)
+	require.EqualValues(t, 2, pool.Height())
 }
 
 // TestAddBlockDoesNotDeadlockOnSendError is a regression test for AddBlock
@@ -806,7 +837,7 @@ func TestBlockPoolTwoMaliciousPeersStaggered(t *testing.T) {
 			nil, r.peerID,
 		)
 		pool.mtx.Unlock()
-		pool.PopRequest()
+		pool.PopRequest(time.Now())
 	}
 
 	require.EqualValues(t, honestHeight+1, pool.Height(),

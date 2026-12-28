@@ -285,7 +285,9 @@ func (pool *BlockPool) PeekTwoBlocks() (first, second *types.Block, firstExtComm
 }
 
 // PopRequest removes the requester at pool.height and increments pool.height.
-func (pool *BlockPool) PopRequest() {
+// blockTime is the time of the block that the caller processed. The requester
+// may no longer hold that block, because it drops the block if the peer leaves.
+func (pool *BlockPool) PopRequest(blockTime time.Time) {
 	pool.mtx.Lock()
 	defer pool.mtx.Unlock()
 
@@ -293,7 +295,6 @@ func (pool *BlockPool) PopRequest() {
 	if r == nil {
 		panic(fmt.Sprintf("Expected requester to pop, got nothing at height %v", pool.height))
 	}
-	blockTime := r.getBlock().Time
 
 	if err := r.Stop(); err != nil {
 		pool.Logger.Error("Error stopping requester", "err", err)

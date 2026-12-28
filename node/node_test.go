@@ -16,6 +16,7 @@ import (
 	dbm "github.com/cometbft/cometbft-db"
 
 	"github.com/cometbft/cometbft/abci/example/kvstore"
+	abci "github.com/cometbft/cometbft/abci/types"
 	cfg "github.com/cometbft/cometbft/config"
 	"github.com/cometbft/cometbft/crypto/ed25519"
 	"github.com/cometbft/cometbft/evidence"
@@ -75,6 +76,69 @@ func TestNodeStartStop(t *testing.T) {
 		fmt.Println(err)
 		t.Fatal("timed out waiting for shutdown")
 	}
+}
+
+func TestNodeRestartAfterStateSync(t *testing.T) {
+	config := newNodeTestConfig(t, "node_restart_after_state_sync")
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(config.RootDir)) })
+	config.StateSync.Enable = true
+
+	s, stateDB, privVals := state(1, 3)
+	s.LastBlockID = test.MakeBlockID()
+	s.ConsensusParams.ABCI.VoteExtensionsEnableHeight = 1
+	app := kvstore.NewInMemoryApplication()
+	res, err := app.FinalizeBlock(t.Context(), &abci.RequestFinalizeBlock{Height: s.LastBlockHeight})
+	require.NoError(t, err)
+	_, err = app.Commit(t.Context(), &abci.RequestCommit{})
+	require.NoError(t, err)
+	s.AppHash = res.AppHash
+
+	require.NoError(t, sm.NewStore(stateDB, sm.StoreOptions{}).Bootstrap(s))
+	commit, err := test.MakeCommit(s.LastBlockID, s.LastBlockHeight, 0,
+		s.LastValidators, privVals, s.ChainID, s.LastBlockTime)
+	require.NoError(t, err)
+	blockDB := dbm.NewMemDB()
+	require.NoError(t, store.NewBlockStore(blockDB).SaveSeenCommit(s.LastBlockHeight, commit))
+	dbProvider := func(ctx *cfg.DBContext) (dbm.DB, error) {
+		switch ctx.ID {
+		case "state":
+			return stateDB, nil
+		case "blockstore":
+			return blockDB, nil
+		default:
+			return cfg.DefaultDBProvider(ctx)
+		}
+	}
+
+	n, err := NewNode(config, types.NewMockPV(), &p2p.NodeKey{PrivKey: ed25519.GenPrivKey()},
+		proxy.NewLocalClientCreator(app), DefaultGenesisDocProviderFunc(config), dbProvider,
+		DefaultMetricsProvider(config.Instrumentation), log.NewNopLogger())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, n.proxyApp.Stop()) })
+	t.Cleanup(n.OnStop)
+
+	require.True(t, n.BlockStore().IsEmpty())
+	rs := n.consensusState.GetRoundState()
+	require.Equal(t, s.LastBlockHeight+1, rs.Height)
+	require.True(t, rs.LastCommit.HasTwoThirdsMajority())
+}
+
+func TestStateSyncHeightRequiresMatchingCommit(t *testing.T) {
+	s, stateDB, privVals := state(1, 3)
+	s.LastBlockID = test.MakeBlockID()
+	stateStore := sm.NewStore(stateDB, sm.StoreOptions{})
+	blockStore := store.NewBlockStore(dbm.NewMemDB())
+	require.Zero(t, stateSyncHeight(s, stateStore, blockStore), "missing commit")
+
+	commit, err := test.MakeCommit(test.MakeBlockID(), s.LastBlockHeight, 0,
+		s.LastValidators, privVals, s.ChainID, s.LastBlockTime)
+	require.NoError(t, err)
+	require.NoError(t, blockStore.SaveSeenCommit(s.LastBlockHeight, commit))
+	require.Zero(t, stateSyncHeight(s, stateStore, blockStore), "commit for another block")
+
+	s.LastBlockID = commit.BlockID
+	s.ChainID = "another-chain"
+	require.Zero(t, stateSyncHeight(s, stateStore, blockStore), "invalid signature")
 }
 
 func TestSplitAndTrimEmpty(t *testing.T) {

@@ -260,19 +260,19 @@ func BootstrapStateWithGenProvider(ctx context.Context, config *cfg.Config, dbPr
 		return err
 	}
 
-	if err = stateStore.Bootstrap(state); err != nil {
-		return err
-	}
-
+	// Save the commit before the state. A restart can only resume from a state whose commit is stored.
 	err = blockStore.SaveSeenCommit(state.LastBlockHeight, commit)
 	if err != nil {
 		return err
 	}
 
+	if err = stateStore.Bootstrap(state); err != nil {
+		return err
+	}
+
 	// Once the stores are bootstrapped, we need to set the height at which the node has finished
 	// statesyncing. This will allow the blocksync reactor to fetch blocks at a proper height.
-	// In case this operation fails, it is equivalent to a failure in  online state sync where the operator
-	// needs to manually delete the state and blockstores and rerun the bootstrapping process.
+	// If this operation fails, the node derives the height from the stored state and commit when it starts.
 	err = stateStore.SetOfflineStateSyncHeight(state.LastBlockHeight)
 	if err != nil {
 		return fmt.Errorf("failed to set synced height: %w", err)
@@ -432,14 +432,7 @@ func NewNodeWithContext(
 		sm.BlockExecutorWithBlockTimeTolerance(config.Consensus.BlockTimeTolerance),
 	)
 
-	offlineStateSyncHeight := int64(0)
-	if blockStore.Height() == 0 {
-		offlineStateSyncHeight, err = blockExec.Store().GetOfflineStateSyncHeight()
-		if err != nil && err.Error() != "value empty" {
-			panic(fmt.Sprintf("failed to retrieve statesynced height from store %s; expected state store height to be %v", err, state.LastBlockHeight))
-		}
-	}
-
+	syncHeight := stateSyncHeight(state, stateStore, blockStore)
 	bcReactor, err := createBlocksyncReactor(
 		enableBlockSync,
 		config,
@@ -447,7 +440,7 @@ func NewNodeWithContext(
 		blockExec,
 		blockStore,
 		localAddr,
-		offlineStateSyncHeight,
+		syncHeight,
 		logger,
 		bsMetrics,
 	)
@@ -457,7 +450,7 @@ func NewNodeWithContext(
 
 	consensusReactor, consensusState := createConsensusReactor(
 		config, state, blockExec, blockStore, mempool, evidencePool,
-		privValidator, csMetrics, consensusWaitForSync, eventBus, consensusLogger, offlineStateSyncHeight,
+		privValidator, csMetrics, consensusWaitForSync, eventBus, consensusLogger, syncHeight,
 	)
 
 	err = stateStore.SetOfflineStateSyncHeight(0)

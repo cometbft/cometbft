@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -541,4 +542,46 @@ func state(nVals int, height int64) (sm.State, dbm.DB, []types.PrivValidator) {
 		}
 	}
 	return s, stateDB, privVals
+}
+
+func TestBootstrapStateReturnsBlockstoreOpenError(t *testing.T) {
+	openErr := errors.New("cannot open blockstore")
+	dbProvider := func(ctx *cfg.DBContext) (dbm.DB, error) {
+		if ctx.ID == "blockstore" {
+			return nil, openErr
+		}
+		return dbm.NewMemDB(), nil
+	}
+	genProvider := func() (*types.GenesisDoc, error) {
+		return &types.GenesisDoc{ChainID: "test-chain"}, nil
+	}
+
+	err := BootstrapStateWithGenProvider(context.Background(), cfg.DefaultConfig(), dbProvider, genProvider, 1, nil)
+	require.ErrorIs(t, err, openErr)
+}
+
+func TestBootstrapStateClosesBlockstoreWhenStateDBFails(t *testing.T) {
+	stateErr := errors.New("cannot open state db")
+	config := test.ResetTestRoot("bootstrap_state_close_test")
+	defer os.RemoveAll(config.RootDir)
+	config.DBBackend = "goleveldb"
+
+	dbProvider := func(ctx *cfg.DBContext) (dbm.DB, error) {
+		if ctx.ID == "state" {
+			return nil, stateErr
+		}
+		return cfg.DefaultDBProvider(ctx)
+	}
+	genProvider := func() (*types.GenesisDoc, error) {
+		return &types.GenesisDoc{ChainID: "test-chain"}, nil
+	}
+
+	err := BootstrapStateWithGenProvider(context.Background(), config, dbProvider, genProvider, 1, nil)
+	require.ErrorIs(t, err, stateErr)
+
+	// The blockstore opened before the state DB failed must have been closed,
+	// otherwise goleveldb still holds the directory lock and this fails.
+	db, err := cfg.DefaultDBProvider(&cfg.DBContext{ID: "blockstore", Config: config})
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
 }

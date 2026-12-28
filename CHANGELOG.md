@@ -4,6 +4,10 @@
 
 ### BUG FIXES
 
+- `[consensus]` Report a WAL record of which a crash left only 1 to 3 bytes as
+  corruption, so that the WAL is repaired. Before, records written after it
+  could be lost at the next crash
+  ([\#6249](https://github.com/cometbft/cometbft/issues/6249))
 - `[state]` `LoadValidators` now rebuilds validator sets that are not stored by
   replaying one proposer-priority increment per height, as consensus does,
   instead of a single bulk increment that rescaled priorities only once. This

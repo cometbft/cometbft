@@ -366,7 +366,9 @@ func NewWALDecoder(rd io.Reader) *WALDecoder {
 func (dec *WALDecoder) Decode() (*TimedWALMessage, error) {
 	b := make([]byte, 4)
 
-	_, err := dec.rd.Read(b)
+	// If only a part of the checksum is left, the error is io.ErrUnexpectedEOF.
+	// That is not the end of the WAL, but a record that was cut off.
+	_, err := io.ReadFull(dec.rd, b)
 	if errors.Is(err, io.EOF) {
 		return nil, err
 	}

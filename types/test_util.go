@@ -8,7 +8,6 @@ import (
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	cmtversion "github.com/cometbft/cometbft/proto/tendermint/version"
 	"github.com/cometbft/cometbft/version"
-	"github.com/stretchr/testify/require"
 )
 
 func MakeExtCommit(blockID BlockID, height int64, round int32,
@@ -87,6 +86,7 @@ func MakeVote(
 	return vote, nil
 }
 
+// MakeVoteNoError calls MakeVote and fails the calling test if it returns an error.
 func MakeVoteNoError(
 	t *testing.T,
 	val PrivValidator,
@@ -98,8 +98,11 @@ func MakeVoteNoError(
 	blockID BlockID,
 	time time.Time,
 ) *Vote {
+	t.Helper()
 	vote, err := MakeVote(val, chainID, valIndex, height, round, step, blockID, time)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatalf("MakeVote: %v", err)
+	}
 	return vote
 }
 

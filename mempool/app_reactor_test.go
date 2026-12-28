@@ -60,6 +60,11 @@ func TestAppReactor(t *testing.T) {
 			{"large txs default batch limit", 10000, 0, 9000, 5},
 			// MaxBatchBytes set larger than MaxTxBytes.
 			{"small txs explicit batch limit", 1000, 5000, 1, 5000},
+			// MaxBatchBytes set smaller than MaxTxBytes: a tx that does not fit the
+			// batch limit is still valid and travels in a batch of its own.
+			{"txs larger than explicit batch limit", 1000, 500, 900, 3},
+			{"max-size txs with smaller explicit batch limit", 1000, 500, 1000, 2},
+			{"small txs with smaller explicit batch limit", 1000, 500, 1, 2000},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				r := &AppReactor{config: &config.MempoolConfig{

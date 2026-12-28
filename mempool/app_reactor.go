@@ -101,10 +101,13 @@ func (r *AppReactor) OnStop() {
 
 // GetChannels implements p2p.BaseReactor.
 func (r *AppReactor) GetChannels() []*p2p.ChannelDescriptor {
-	// Mirror effectiveMaxBatchBytes so RecvMessageCapacity is always >= the largest Message we send.
+	// chunkTxs sends a tx that does not fit the batch limit in a batch of its own,
+	// so the largest Message we send is bounded by the larger of the two limits,
+	// the same ceiling filterMempoolMsgBytes applies on receipt.
+	largestBatchBytes := max(r.config.MaxTxBytes, r.effectiveMaxBatchBytes())
 	batchMsg := protomem.Message{
 		Sum: &protomem.Message_Txs{
-			Txs: &protomem.Txs{Txs: [][]byte{make([]byte, r.effectiveMaxBatchBytes())}},
+			Txs: &protomem.Txs{Txs: [][]byte{make([]byte, largestBatchBytes)}},
 		},
 	}
 

@@ -74,6 +74,12 @@
   voting power, so it no longer replays proposer priorities from the last
   stored validator set on every call
   ([\#6226](https://github.com/cometbft/cometbft/pull/6226))
+- `[privval]` export `FilePV` signing-state errors (`ErrHeightRegression`,
+  `ErrRoundRegression`, `ErrStepRegression`, `ErrNoSignBytes`,
+  `ErrConflictingData`, `ErrUnexpectedVoteExtension`) so callers can match them
+  with `errors.Is` instead of comparing error strings
+  ([\#6151](https://github.com/cometbft/cometbft/pull/6151))
+  (contributes to [\#1140](https://github.com/cometbft/cometbft/issues/1140))
 
 ### FEATURES
 

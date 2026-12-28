@@ -51,6 +51,9 @@
   can change the proposer priorities returned for such heights, which now match
   the ones the chain used
   ([\#6226](https://github.com/cometbft/cometbft/pull/6226))
+- `[types]` key the verified-signature cache on the address of the public key a
+  signature was checked against, not the one the commit claims for it, so a cache
+  entry cannot let one validator's signature count as another validator's vote
 - `[types/time]` require cumulative power strictly greater than half of the
   included power in `WeightedMedian`, so a validator with less than 1/3 of the
   power cannot set the median time of a minimum-quorum commit and halt the chain

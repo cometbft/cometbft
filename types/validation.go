@@ -275,6 +275,7 @@ func verifyCommitBatch(
 		valIdx             int32
 		seenVals           = make(map[int32]int, len(commit.Signatures))
 		batchSigIdxs       = make([]int, 0, len(commit.Signatures))
+		batchSigKeys       = make([]crypto.PubKey, 0, len(commit.Signatures))
 		talliedVotingPower int64
 	)
 	// attempt to create a batch verifier
@@ -335,6 +336,10 @@ func verifyCommitBatch(
 				return err
 			}
 			batchSigIdxs = append(batchSigIdxs, idx)
+			// remember the key the signature is verified against, so the cache
+			// entry below records that key's address and not the one the commit
+			// claims for it
+			batchSigKeys = append(batchSigKeys, val.PubKey)
 		}
 
 		// If this signature counts then add the voting power of the validator
@@ -370,7 +375,7 @@ func verifyCommitBatch(
 				idx := batchSigIdxs[i]
 				sig := commit.Signatures[idx]
 				verifiedSignatureCache.Add(string(sig.Signature), SignatureCacheValue{
-					ValidatorAddress: sig.ValidatorAddress,
+					ValidatorAddress: batchSigKeys[i].Address(),
 					VoteSignBytes:    commit.VoteSignBytes(chainID, int32(idx)),
 				})
 			}
@@ -390,7 +395,7 @@ func verifyCommitBatch(
 		}
 		if verifiedSignatureCache != nil {
 			verifiedSignatureCache.Add(string(sig.Signature), SignatureCacheValue{
-				ValidatorAddress: sig.ValidatorAddress,
+				ValidatorAddress: batchSigKeys[i].Address(),
 				VoteSignBytes:    commit.VoteSignBytes(chainID, int32(idx)),
 			})
 		}

@@ -495,6 +495,47 @@ func TestValidation_verifyCommitBatch_UsesCache(t *testing.T) {
 	bv.AssertNotCalled(t, "Verify")
 }
 
+func TestValidation_verifyCommitBatch_CachesVerifyingKeyAddress(t *testing.T) {
+	const chainID = "test_chain_id"
+
+	var (
+		blockID               = makeBlockIDRandom()
+		voteSet, valSet, vals = randVoteSet(1, 1, cmtproto.PrecommitType, 4, 1, false)
+		extCommit, err        = MakeExtCommit(blockID, 1, 1, voteSet, vals, cmttime.Now(), false)
+	)
+	require.NoError(t, err)
+	commit := extCommit.ToCommit()
+
+	// A validator's address is not covered by ValidatorSet.Hash, so a set can
+	// reach verification carrying an address that does not belong to its public
+	// key. Here the entry holding validator 0's key claims validator 1's
+	// address and the commit claims validator 1 signed slot 0, so the lookup by
+	// address checks validator 0's signature against validator 0's key.
+	relabelled := valSet.Copy()
+	relabelled.Validators[0].Address = valSet.Validators[1].PubKey.Address()
+	commit.Signatures[0].ValidatorAddress = valSet.Validators[1].PubKey.Address()
+	// Drop slot 1 so that it cannot collide with the relabelled entry.
+	commit.Signatures[1] = NewCommitSigAbsent()
+
+	cache := NewSignatureCache()
+	err = relabelled.VerifyCommitLightTrustingWithCache(chainID, commit,
+		cmtmath.Fraction{Numerator: 1, Denominator: 3}, cache)
+	require.NoError(t, err)
+
+	// The entry must name the key the signature was verified against, not the
+	// validator the commit claimed it for.
+	cacheVal, ok := cache.Get(string(commit.Signatures[0].Signature))
+	require.True(t, ok)
+	require.Equal(t, valSet.Validators[0].PubKey.Address().Bytes(), cacheVal.ValidatorAddress)
+
+	// Otherwise the entry lets validator 0's signature stand in for validator 1
+	// in a later commit, without a signature check of its own.
+	forged := extCommit.ToCommit()
+	forged.Signatures[1].Signature = commit.Signatures[0].Signature
+	err = valSet.VerifyCommitLightWithCache(chainID, blockID, 1, forged, cache)
+	require.Error(t, err)
+}
+
 func TestValidation_verifyCommitSingle_UsesCache(t *testing.T) {
 	var (
 		blockID                       = makeBlockIDRandom()

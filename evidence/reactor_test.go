@@ -199,6 +199,7 @@ func TestReactorBroadcastEvidenceMemoryLeak(t *testing.T) {
 	evidenceTime := time.Date(2019, 1, 1, 0, 0, 0, 0, time.UTC)
 	evidenceDB := dbm.NewMemDB()
 	blockStore := &mocks.BlockStore{}
+	blockStore.On("LoadBlock", mock.AnythingOfType("int64")).Return(nil)
 	blockStore.On("LoadBlockMeta", mock.AnythingOfType("int64")).Return(
 		&types.BlockMeta{Header: types.Header{Time: evidenceTime}},
 	)
@@ -258,6 +259,7 @@ func makeReactorsAndPools(config *cfg.Config, stateStores []sm.Store) ([]*eviden
 	for i := 0; i < N; i++ {
 		evidenceDB := dbm.NewMemDB()
 		blockStore := &mocks.BlockStore{}
+		blockStore.On("LoadBlock", mock.AnythingOfType("int64")).Return(nil)
 		blockStore.On("LoadBlockMeta", mock.AnythingOfType("int64")).Return(
 			&types.BlockMeta{Header: types.Header{Time: evidenceTime}},
 		)

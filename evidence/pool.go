@@ -53,7 +53,8 @@ type Pool struct {
 }
 
 // NewPool creates an evidence pool. If using an existing evidence store,
-// it will add all pending evidence to the concurrent list.
+// it will add all pending evidence to the concurrent list, except for evidence
+// that the last block of the state has committed.
 func NewPool(evidenceDB dbm.DB, stateDB sm.Store, blockStore BlockStore) (*Pool, error) {
 	state, err := stateDB.Load()
 	if err != nil {
@@ -68,6 +69,14 @@ func NewPool(evidenceDB dbm.DB, stateDB sm.Store, blockStore BlockStore) (*Pool,
 		evidenceStore:   evidenceDB,
 		evidenceList:    clist.New(),
 		consensusBuffer: make([]duplicateVoteSet, 0),
+	}
+
+	// If the node went down after it saved a block and before it applied the block,
+	// the handshake has applied it without updating the evidence pool. That block is
+	// the last one of the state, so mark its evidence as committed here. Otherwise the
+	// evidence stays pending, and this node proposes and accepts it a second time.
+	if block := blockStore.LoadBlock(state.LastBlockHeight); block != nil {
+		pool.markEvidenceAsCommitted(block.Evidence.Evidence)
 	}
 
 	// if pending evidence already in db, in event of prior failure, then check for expiration,

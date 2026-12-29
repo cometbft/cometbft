@@ -91,6 +91,9 @@ punished. Given these two properties the following initial checks are made.
    all committed evidence and uses this to determine uniqueness. If a new
    evidence has the same hash as a committed one, the new evidence will be
    ignored.
+   When a node starts, the evidence pool also marks the evidence of the last
+   applied block as committed. The handshake may have applied that block, and it
+   does so without the evidence pool.
 
 ### DuplicateVoteEvidence
 

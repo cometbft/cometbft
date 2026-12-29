@@ -210,7 +210,10 @@ func (app *Application) FinalizeBlock(_ context.Context, req *types.RequestFinal
 				app.logger.Info("Decreased val power by 1 because of the equivocation",
 					"val", addr)
 			} else {
-				panic(fmt.Errorf("wanted to punish val %q but can't find it", addr))
+				// Evidence can be committed long after the equivocation, so the validator may
+				// have been removed since, for example by an earlier punishment.
+				app.logger.Info("Equivocating validator is no longer in the validator set. Skipping...",
+					"val", addr)
 			}
 		}
 	}

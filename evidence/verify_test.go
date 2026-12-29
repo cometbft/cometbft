@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	dbm "github.com/cometbft/cometbft-db"
@@ -87,6 +88,7 @@ func TestVerify_LunaticAttackAgainstState(t *testing.T) {
 	stateStore.On("LoadValidators", commonHeight).Return(common.ValidatorSet, nil)
 	stateStore.On("Load").Return(state, nil)
 	blockStore := &mocks.BlockStore{}
+	blockStore.On("LoadBlock", mock.AnythingOfType("int64")).Return(nil)
 	blockStore.On("LoadBlockMeta", commonHeight).Return(&types.BlockMeta{Header: *common.Header})
 	blockStore.On("LoadBlockMeta", height).Return(&types.BlockMeta{Header: *trusted.Header})
 	blockStore.On("LoadBlockCommit", commonHeight).Return(common.Commit)
@@ -172,6 +174,7 @@ func TestVerify_LunaticAttack_ByzantineValidatorPubKeySwapRedirectsABCIMisbehavi
 	stateStore.On("LoadValidators", commonHeight).Return(common.ValidatorSet, nil)
 	stateStore.On("Load").Return(state, nil)
 	blockStore := &mocks.BlockStore{}
+	blockStore.On("LoadBlock", mock.AnythingOfType("int64")).Return(nil)
 	blockStore.On("LoadBlockMeta", commonHeight).Return(&types.BlockMeta{Header: *common.Header})
 	blockStore.On("LoadBlockMeta", height).Return(&types.BlockMeta{Header: *trusted.Header})
 	blockStore.On("LoadBlockCommit", commonHeight).Return(common.Commit)
@@ -215,6 +218,7 @@ func TestVerify_ForwardLunaticAttack(t *testing.T) {
 	stateStore.On("LoadValidators", commonHeight).Return(common.ValidatorSet, nil)
 	stateStore.On("Load").Return(state, nil)
 	blockStore := &mocks.BlockStore{}
+	blockStore.On("LoadBlock", mock.AnythingOfType("int64")).Return(nil)
 	blockStore.On("LoadBlockMeta", commonHeight).Return(&types.BlockMeta{Header: *common.Header})
 	blockStore.On("LoadBlockMeta", nodeHeight).Return(&types.BlockMeta{Header: *trusted.Header})
 	blockStore.On("LoadBlockMeta", attackHeight).Return(nil)
@@ -229,6 +233,7 @@ func TestVerify_ForwardLunaticAttack(t *testing.T) {
 
 	// now we use a time which isn't able to contradict the FLA - thus we can't verify the evidence
 	oldBlockStore := &mocks.BlockStore{}
+	oldBlockStore.On("LoadBlock", mock.AnythingOfType("int64")).Return(nil)
 	oldHeader := trusted.Header
 	oldHeader.Time = defaultEvidenceTime
 	oldBlockStore.On("LoadBlockMeta", commonHeight).Return(&types.BlockMeta{Header: *common.Header})
@@ -314,6 +319,7 @@ func TestVerifyLightClientAttack_Equivocation(t *testing.T) {
 	stateStore.On("LoadValidators", int64(10)).Return(conflictingVals, nil)
 	stateStore.On("Load").Return(state, nil)
 	blockStore := &mocks.BlockStore{}
+	blockStore.On("LoadBlock", mock.AnythingOfType("int64")).Return(nil)
 	blockStore.On("LoadBlockMeta", int64(10)).Return(&types.BlockMeta{Header: *trustedHeader})
 	blockStore.On("LoadBlockCommit", int64(10)).Return(trustedCommit)
 
@@ -389,6 +395,7 @@ func TestVerifyLightClientAttack_Amnesia(t *testing.T) {
 	stateStore.On("LoadValidators", int64(10)).Return(conflictingVals, nil)
 	stateStore.On("Load").Return(state, nil)
 	blockStore := &mocks.BlockStore{}
+	blockStore.On("LoadBlock", mock.AnythingOfType("int64")).Return(nil)
 	blockStore.On("LoadBlockMeta", int64(10)).Return(&types.BlockMeta{Header: *trustedHeader})
 	blockStore.On("LoadBlockCommit", int64(10)).Return(trustedCommit)
 
@@ -487,6 +494,7 @@ func TestVerifyDuplicateVoteEvidence(t *testing.T) {
 	stateStore.On("LoadValidators", int64(10)).Return(valSet, nil)
 	stateStore.On("Load").Return(state, nil)
 	blockStore := &mocks.BlockStore{}
+	blockStore.On("LoadBlock", mock.AnythingOfType("int64")).Return(nil)
 	blockStore.On("LoadBlockMeta", int64(10)).Return(&types.BlockMeta{Header: types.Header{Time: defaultEvidenceTime}})
 
 	pool, err := evidence.NewPool(dbm.NewMemDB(), stateStore, blockStore)

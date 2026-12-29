@@ -33,6 +33,12 @@ type TxIndexer interface {
 	SetLogger(l log.Logger)
 }
 
+// HashSearcher is a TxIndexer that can search without loading the results.
+type HashSearcher interface {
+	// SearchHashes returns the hashes of the txs matching q, in chain order.
+	SearchHashes(ctx context.Context, q *query.Query) ([][]byte, error)
+}
+
 // Batch groups together multiple Index operations to be performed at the same time.
 // NOTE: Batch is NOT thread-safe and must not be modified after starting its execution.
 type Batch struct {

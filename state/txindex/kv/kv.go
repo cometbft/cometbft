@@ -2,11 +2,14 @@ package kv
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -210,15 +213,42 @@ func (txi *TxIndex) indexEvents(result *abci.TxResult, hash []byte, store dbm.Ba
 // Search will exit early and return any result fetched so far,
 // when a message is received on the context chan.
 func (txi *TxIndex) Search(ctx context.Context, q *query.Query) ([]*abci.TxResult, error) {
+	hashes, err := txi.SearchHashes(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+
+	results := make([]*abci.TxResult, 0, len(hashes))
+RESULTS_LOOP:
+	for _, h := range hashes {
+		res, err := txi.Get(h)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get Tx{%X}: %w", h, err)
+		}
+		results = append(results, res)
+		// Potentially exit early.
+		select {
+		case <-ctx.Done():
+			break RESULTS_LOOP
+		default:
+		}
+	}
+
+	return results, nil
+}
+
+// SearchHashes implements txindex.HashSearcher: it is Search without loading
+// the results.
+func (txi *TxIndex) SearchHashes(ctx context.Context, q *query.Query) ([][]byte, error) {
 	select {
 	case <-ctx.Done():
-		return make([]*abci.TxResult, 0), nil
+		return nil, nil
 
 	default:
 	}
 
 	var hashesInitialized bool
-	filteredHashes := make(map[string][]byte)
+	filteredHashes := make(map[string]txLocation)
 
 	// get a list of conditions (like "tx.height > 5")
 	conditions := q.Syntax()
@@ -231,11 +261,11 @@ func (txi *TxIndex) Search(ctx context.Context, q *query.Query) ([]*abci.TxResul
 		res, err := txi.Get(hash)
 		switch {
 		case err != nil:
-			return []*abci.TxResult{}, fmt.Errorf("error while retrieving the result: %w", err)
+			return nil, fmt.Errorf("error while retrieving the result: %w", err)
 		case res == nil:
-			return []*abci.TxResult{}, nil
+			return nil, nil
 		default:
-			return []*abci.TxResult{res}, nil
+			return [][]byte{hash}, nil
 		}
 	}
 
@@ -305,29 +335,20 @@ func (txi *TxIndex) Search(ctx context.Context, q *query.Query) ([]*abci.TxResul
 		}
 	}
 
-	results := make([]*abci.TxResult, 0, len(filteredHashes))
-	resultMap := make(map[string]struct{})
-RESULTS_LOOP:
-	for _, h := range filteredHashes {
-
-		res, err := txi.Get(h)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get Tx{%X}: %w", h, err)
-		}
-		hashString := string(h)
-		if _, ok := resultMap[hashString]; !ok {
-			resultMap[hashString] = struct{}{}
-			results = append(results, res)
-		}
-		// Potentially exit early.
-		select {
-		case <-ctx.Done():
-			break RESULTS_LOOP
-		default:
+	// A tx matches once, at its latest place in the chain, however many of its
+	// events matched and however many blocks included it.
+	txs := make(map[string]txLocation, len(filteredHashes))
+	for _, tx := range filteredHashes {
+		if last, ok := txs[string(tx.hash)]; !ok || last.compare(tx) < 0 {
+			txs[string(tx.hash)] = tx
 		}
 	}
 
-	return results, nil
+	hashes := make([][]byte, 0, len(txs))
+	for _, tx := range slices.SortedFunc(maps.Values(txs), txLocation.compare) {
+		hashes = append(hashes, tx.hash)
+	}
+	return hashes, nil
 }
 
 func lookForHash(conditions []syntax.Condition) (hash []byte, ok bool, err error) {
@@ -340,14 +361,33 @@ func lookForHash(conditions []syntax.Condition) (hash []byte, ok bool, err error
 	return
 }
 
-func (*TxIndex) setTmpHashes(tmpHeights map[string][]byte, key, value []byte) {
+// txLocation is a matched tx: its hash and, read from the index key, its place
+// in the chain.
+type txLocation struct {
+	hash   []byte
+	height int64
+	index  int64
+}
+
+// compare orders txs as the chain does.
+func (a txLocation) compare(b txLocation) int {
+	return cmp.Or(cmp.Compare(a.height, b.height), cmp.Compare(a.index, b.index), bytes.Compare(a.hash, b.hash))
+}
+
+func (*TxIndex) setTmpHashes(tmpHeights map[string]txLocation, key, value []byte) {
 	eventSeq := extractEventSeqFromKey(key)
 
 	// Copy the value because the iterator will be reused.
 	valueCopy := make([]byte, len(value))
 	copy(valueCopy, value)
 
-	tmpHeights[string(valueCopy)+eventSeq] = valueCopy
+	// The height keys of a tx all have sequence 0: keep its latest place.
+	height, _ := extractHeightFromKey(key)
+	tx := txLocation{valueCopy, height, extractIndexFromKey(key)}
+	match := string(valueCopy) + eventSeq
+	if last, ok := tmpHeights[match]; !ok || last.compare(tx) < 0 {
+		tmpHeights[match] = tx
+	}
 }
 
 // match returns all matching txs by hash that meet a given condition and start
@@ -359,17 +399,17 @@ func (txi *TxIndex) match(
 	ctx context.Context,
 	c syntax.Condition,
 	startKeyBz []byte,
-	filteredHashes map[string][]byte,
+	filteredHashes map[string]txLocation,
 	firstRun bool,
 	heightInfo HeightInfo,
-) map[string][]byte {
+) map[string]txLocation {
 	// A previous match was attempted but resulted in no matches, so we return
 	// no matches (assuming AND operand).
 	if !firstRun && len(filteredHashes) == 0 {
 		return filteredHashes
 	}
 
-	tmpHashes := make(map[string][]byte)
+	tmpHashes := make(map[string]txLocation)
 
 	switch c.Op {
 	case syntax.TEq:
@@ -512,7 +552,7 @@ func (txi *TxIndex) match(
 REMOVE_LOOP:
 	for k, v := range filteredHashes {
 		tmpHash := tmpHashes[k]
-		if tmpHash == nil || !bytes.Equal(tmpHash, v) {
+		if tmpHash.hash == nil || !bytes.Equal(tmpHash.hash, v.hash) {
 			delete(filteredHashes, k)
 
 			// Potentially exit early.
@@ -536,17 +576,17 @@ func (txi *TxIndex) matchRange(
 	ctx context.Context,
 	qr indexer.QueryRange,
 	startKey []byte,
-	filteredHashes map[string][]byte,
+	filteredHashes map[string]txLocation,
 	firstRun bool,
 	heightInfo HeightInfo,
-) map[string][]byte {
+) map[string]txLocation {
 	// A previous match was attempted but resulted in no matches, so we return
 	// no matches (assuming AND operand).
 	if !firstRun && len(filteredHashes) == 0 {
 		return filteredHashes
 	}
 
-	tmpHashes := make(map[string][]byte)
+	tmpHashes := make(map[string]txLocation)
 
 	it, err := dbm.IteratePrefix(txi.store, startKey)
 	if err != nil {
@@ -639,7 +679,7 @@ LOOP:
 REMOVE_LOOP:
 	for k, v := range filteredHashes {
 		tmpHash := tmpHashes[k]
-		if tmpHash == nil || !bytes.Equal(tmpHashes[k], v) {
+		if tmpHash.hash == nil || !bytes.Equal(tmpHash.hash, v.hash) {
 			delete(filteredHashes, k)
 
 			// Potentially exit early.
@@ -693,6 +733,14 @@ func extractHeightFromKey(key []byte) (int64, error) {
 		return 0, err
 	}
 	return height, nil
+}
+
+// extractIndexFromKey returns the tx's index in its block: the last element of
+// the key, up to the event sequence if there is one.
+func extractIndexFromKey(key []byte) int64 {
+	last, _, _ := bytes.Cut(key[bytes.LastIndexByte(key, tagKeySeparatorRune)+1:], []byte(eventSeqSeparator))
+	index, _ := strconv.ParseInt(string(last), 10, 64)
+	return index
 }
 
 func extractValueFromKey(key []byte) string {

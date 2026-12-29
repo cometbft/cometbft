@@ -24,6 +24,7 @@ import (
 	"github.com/cometbft/cometbft/abci/types/mocks"
 	cfg "github.com/cometbft/cometbft/config"
 	cryptoenc "github.com/cometbft/cometbft/crypto/encoding"
+	"github.com/cometbft/cometbft/evidence"
 	"github.com/cometbft/cometbft/internal/test"
 	"github.com/cometbft/cometbft/libs/log"
 	cmtrand "github.com/cometbft/cometbft/libs/rand"
@@ -33,6 +34,7 @@ import (
 	"github.com/cometbft/cometbft/proxy"
 	sm "github.com/cometbft/cometbft/state"
 	smmocks "github.com/cometbft/cometbft/state/mocks"
+	"github.com/cometbft/cometbft/store"
 	"github.com/cometbft/cometbft/types"
 )
 
@@ -1063,6 +1065,104 @@ func TestHandshakePanicsIfAppReturnsWrongAppHash(t *testing.T) {
 			if err = h.Handshake(proxyApp); err != nil {
 				t.Log(err)
 			}
+		})
+	}
+}
+
+// A node that goes down between saving a block and applying it must agree with a node
+// that did not about which evidence is committed, see
+// https://github.com/cometbft/cometbft/issues/6118
+func TestHandshakeCommitsEvidenceOfReplayedBlock(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// whether the node goes down before it applies the block with the evidence
+		goesDown bool
+	}{
+		{"block applied by consensus", false},
+		{"block applied by handshake", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				privVal    = types.NewMockPV()
+				privVals   = []types.PrivValidator{privVal}
+				val        = types.NewValidator(privVal.PrivKey.PubKey(), 10)
+				genDoc     = test.GenesisDoc(time.Now().Add(-time.Hour), []*types.Validator{val}, types.DefaultConsensusParams(), "evidence_replay")
+				stateStore = sm.NewStore(dbm.NewMemDB(), sm.StoreOptions{})
+				blockStore = store.NewBlockStore(dbm.NewMemDB())
+				evidenceDB = dbm.NewMemDB()
+				proxyApp   = proxy.NewAppConns(proxy.NewLocalClientCreator(kvstore.NewInMemoryApplication()), proxy.NopMetrics())
+			)
+			require.NoError(t, proxyApp.Start())
+			t.Cleanup(func() { _ = proxyApp.Stop() })
+
+			state, err := sm.MakeGenesisState(genDoc)
+			require.NoError(t, err)
+			require.NoError(t, stateStore.Save(state))
+
+			// start does what a node does when it starts: it runs the handshake, and
+			// creates the evidence pool and the block executor after it.
+			start := func() (*evidence.Pool, *sm.BlockExecutor, int) {
+				state, err := stateStore.Load()
+				require.NoError(t, err)
+				handshaker := NewHandshaker(stateStore, state, blockStore, genDoc)
+				require.NoError(t, handshaker.Handshake(proxyApp))
+				evpool, err := evidence.NewPool(evidenceDB, stateStore, blockStore)
+				require.NoError(t, err)
+				blockExec := sm.NewBlockExecutor(stateStore, log.TestingLogger(), proxyApp.Consensus(), emptyMempool{}, evpool, blockStore)
+				return evpool, blockExec, handshaker.NBlocks()
+			}
+			lastCommit := &types.Commit{}
+			makeBlock := func(ev ...types.Evidence) (*types.Block, *types.PartSet, types.BlockID) {
+				state, err := stateStore.Load()
+				require.NoError(t, err)
+				block, err := state.MakeBlock(state.LastBlockHeight+1, nil, lastCommit, ev, val.Address)
+				require.NoError(t, err)
+				parts, err := block.MakePartSet(types.BlockPartSizeBytes)
+				require.NoError(t, err)
+				return block, parts, types.BlockID{Hash: block.Hash(), PartSetHeader: parts.Header()}
+			}
+			saveBlock := func(block *types.Block, parts *types.PartSet, blockID types.BlockID) {
+				lastCommit, err = test.MakeCommit(blockID, block.Height, 0, state.Validators, privVals, genDoc.ChainID, block.Time.Add(time.Second))
+				require.NoError(t, err)
+				blockStore.SaveBlock(block, parts, lastCommit)
+			}
+
+			evpool, blockExec, _ := start()
+
+			// Block 1 has no evidence. The validator equivocates at its height.
+			block, parts, blockID := makeBlock()
+			saveBlock(block, parts, blockID)
+			state, err = stateStore.Load()
+			require.NoError(t, err)
+			state, err = blockExec.ApplyBlock(state, blockID, block)
+			require.NoError(t, err)
+			ev, err := types.NewMockDuplicateVoteEvidenceWithValidator(block.Height, block.Time, privVal, genDoc.ChainID)
+			require.NoError(t, err)
+			require.NoError(t, evpool.AddEvidence(ev))
+
+			// Block 2 commits the evidence.
+			block, parts, blockID = makeBlock(ev)
+			require.NoError(t, blockExec.ValidateBlock(state, block))
+			saveBlock(block, parts, blockID)
+			if tc.goesDown {
+				var replayed int
+				evpool, blockExec, replayed = start()
+				require.Equal(t, 1, replayed)
+			} else {
+				_, err = blockExec.ApplyBlock(state, blockID, block)
+				require.NoError(t, err)
+			}
+			state, err = stateStore.Load()
+			require.NoError(t, err)
+			require.Equal(t, block.Height, state.LastBlockHeight)
+
+			// The node neither proposes the evidence again nor accepts a block that does.
+			pending, _ := evpool.PendingEvidence(-1)
+			require.Empty(t, pending)
+			block, _, _ = makeBlock(ev)
+			require.ErrorContains(t, blockExec.ValidateBlock(state, block), "evidence was already committed")
+			block, _, _ = makeBlock()
+			require.NoError(t, blockExec.ValidateBlock(state, block))
 		})
 	}
 }

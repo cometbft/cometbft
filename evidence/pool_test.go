@@ -45,6 +45,7 @@ func TestEvidencePoolBasic(t *testing.T) {
 
 	valSet, privVals := types.RandValidatorSet(1, 10)
 
+	blockStore.On("LoadBlock", mock.AnythingOfType("int64")).Return(nil)
 	blockStore.On("LoadBlockMeta", mock.AnythingOfType("int64")).Return(
 		&types.BlockMeta{Header: types.Header{Time: defaultEvidenceTime}},
 	)
@@ -105,6 +106,7 @@ func TestAddExpiredEvidence(t *testing.T) {
 		expiredHeight       = int64(2)
 	)
 
+	blockStore.On("LoadBlock", mock.AnythingOfType("int64")).Return(nil)
 	blockStore.On("LoadBlockMeta", mock.AnythingOfType("int64")).Return(func(h int64) *types.BlockMeta {
 		if h == height || h == expiredHeight {
 			return &types.BlockMeta{Header: types.Header{Time: defaultEvidenceTime}}
@@ -263,6 +265,7 @@ func TestLightClientAttackEvidenceLifecycle(t *testing.T) {
 	stateStore.On("LoadValidators", commonHeight).Return(common.ValidatorSet, nil)
 	stateStore.On("Load").Return(state, nil)
 	blockStore := &mocks.BlockStore{}
+	blockStore.On("LoadBlock", mock.AnythingOfType("int64")).Return(nil)
 	blockStore.On("LoadBlockMeta", height).Return(&types.BlockMeta{Header: *trusted.Header})
 	blockStore.On("LoadBlockMeta", commonHeight).Return(&types.BlockMeta{Header: *common.Header})
 	blockStore.On("LoadBlockCommit", height).Return(trusted.Commit)
@@ -355,6 +358,88 @@ func TestRecoverPendingEvidence(t *testing.T) {
 	assert.Equal(t, goodEvidence, next.Value.(types.Evidence))
 }
 
+// Tests that a block which was saved but not yet applied when the node went down
+// is accounted for by the evidence pool of the restarted node. The handshake
+// replays such a block without the evidence pool, see
+// https://github.com/cometbft/cometbft/issues/6118
+func TestNewPoolCommitsEvidenceOfReplayedBlock(t *testing.T) {
+	const height = int64(10)
+
+	var (
+		val        = types.NewMockPV()
+		valAddress = val.PrivKey.PubKey().Address()
+		evidenceDB = dbm.NewMemDB()
+		stateStore = initializeValidatorState(val, height)
+	)
+
+	state, err := stateStore.Load()
+	require.NoError(t, err)
+	blockStore, err := initializeBlockStore(dbm.NewMemDB(), state, valAddress)
+	require.NoError(t, err)
+
+	pool, err := evidence.NewPool(evidenceDB, stateStore, blockStore)
+	require.NoError(t, err)
+	pool.SetLogger(log.TestingLogger())
+
+	newEvidence := func(height int64) types.Evidence {
+		ev, err := types.NewMockDuplicateVoteEvidenceWithValidator(height,
+			defaultEvidenceTime.Add(time.Duration(height)*time.Minute), val, evidenceChainID)
+		require.NoError(t, err)
+		return ev
+	}
+	var (
+		// in the block, and pending on this node
+		committed = newEvidence(height)
+		// in the block, but this node never had it in its pool
+		committedUnseen = newEvidence(height - 1)
+		// not in the block
+		pending = newEvidence(height - 2)
+	)
+	require.NoError(t, pool.AddEvidence(committed))
+	require.NoError(t, pool.AddEvidence(pending))
+
+	// The node saves the next block and goes down before it applies the block.
+	block, err := state.MakeBlock(height+1, nil, makeExtCommit(height, valAddress).ToCommit(),
+		types.EvidenceList{committed, committedUnseen}, valAddress)
+	require.NoError(t, err)
+	block.Version = cmtversion.Consensus{Block: version.BlockProtocol, App: 1}
+	partSet, err := block.MakePartSet(types.BlockPartSizeBytes)
+	require.NoError(t, err)
+	blockStore.SaveBlockWithExtendedCommit(block, partSet, makeExtCommit(height+1, valAddress))
+
+	// After the restart the handshake applies the block, and only then is the
+	// evidence pool created.
+	state.LastBlockHeight = height + 1
+	state.LastBlockTime = block.Time
+	require.NoError(t, stateStore.Save(state))
+
+	// The result must not depend on how often the node restarts at this height.
+	for range 2 {
+		pool, err = evidence.NewPool(evidenceDB, stateStore, blockStore)
+		require.NoError(t, err)
+		pool.SetLogger(log.TestingLogger())
+
+		// Only the evidence that is not in the block is left to propose and gossip.
+		evList, _ := pool.PendingEvidence(-1)
+		require.Equal(t, []types.Evidence{pending}, evList)
+		require.EqualValues(t, 1, pool.Size())
+		front := pool.EvidenceFront()
+		require.NotNil(t, front)
+		require.Equal(t, pending, front.Value.(types.Evidence))
+		require.Nil(t, front.Next())
+
+		// Another block with the same evidence is invalid, as it is for a node that
+		// did not go down.
+		for _, ev := range []types.Evidence{committed, committedUnseen} {
+			err = pool.CheckEvidence(types.EvidenceList{ev})
+			var invalid *types.ErrInvalidEvidence
+			require.ErrorAs(t, err, &invalid)
+			require.EqualError(t, invalid.Reason, "evidence was already committed")
+		}
+		require.NoError(t, pool.CheckEvidence(types.EvidenceList{pending}))
+	}
+}
+
 func initializeStateFromValidatorSet(valSet *types.ValidatorSet, height int64) sm.Store {
 	stateDB := dbm.NewMemDB()
 	stateStore := sm.NewStore(stateDB, sm.StoreOptions{
@@ -433,7 +518,8 @@ func initializeBlockStore(db dbm.DB, state sm.State, valAddr []byte) (*store.Blo
 
 func makeExtCommit(height int64, valAddr []byte) *types.ExtendedCommit {
 	return &types.ExtendedCommit{
-		Height: height,
+		Height:  height,
+		BlockID: test.MakeBlockID(),
 		ExtendedSignatures: []types.ExtendedCommitSig{{
 			CommitSig: types.CommitSig{
 				BlockIDFlag:      types.BlockIDFlagCommit,

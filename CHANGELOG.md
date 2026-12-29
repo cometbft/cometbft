@@ -11,6 +11,8 @@
 
 ### BUG FIXES
 
+- `[abci/example/kvstore]` skip the punishment of an equivocating validator that is no longer in the validator
+  set instead of panicking ([\#6118](https://github.com/cometbft/cometbft/issues/6118))
 - `[abci/server]` close the responses channel when a socket connection ends so its `handleResponses` goroutine exits instead of leaking
   ([\#6111](https://github.com/cometbft/cometbft/pull/6111))
 - `[abci/types]` support `ml_dsa_65` and `secp256k1eth` keys in `UpdateValidator` instead of panicking with "key type not supported"
@@ -18,6 +20,10 @@
 - `[cmd]` reject negative `--v` and `--n` counts in `cometbft testnet` with an error instead of panicking
   ([\#6139](https://github.com/cometbft/cometbft/pull/6139))
 - `[crypto/encoding]` encode bls12381 keys that a decoder returned, which are pointers, instead of rejecting them as unsupported
+- `[evidence]` mark the evidence of the last block as committed when a node starts. A node that went down
+  after it saved a block, but before it applied the block, kept the evidence of that block as pending. It
+  then proposed the evidence again, in a block that other nodes reject
+  ([\#6118](https://github.com/cometbft/cometbft/issues/6118))
 - `[libs/autofile]` unregister the SIGHUP handler in `AutoFile.Close` so a later SIGHUP no longer panics the process with "send on closed channel"
   ([\#6067](https://github.com/cometbft/cometbft/pull/6067))
 - `[p2p]` fix a node evicting a connected peer from its peer set, and then redialing it without

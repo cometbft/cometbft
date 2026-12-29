@@ -525,7 +525,9 @@ func (h *Handshaker) replayBlock(state sm.State, height int64, proxyApp proxy.Ap
 	meta := h.store.LoadBlockMeta(height)
 
 	// Use stubs for both mempool and evidence pool since no transactions nor
-	// evidence are needed here - block already exists.
+	// evidence are needed here - block already exists. The evidence pool is created
+	// after the handshake and picks up the evidence of this block then, see
+	// evidence.NewPool.
 	blockExec := sm.NewBlockExecutor(h.stateStore, h.logger, proxyApp, emptyMempool{}, sm.EmptyEvidencePool{}, h.store)
 	blockExec.SetEventBus(h.eventBus)
 

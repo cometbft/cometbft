@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	cryptoencoding "github.com/cometbft/cometbft/crypto/encoding"
 	"github.com/cometbft/cometbft/libs/log"
 	"github.com/cometbft/cometbft/libs/service"
 
@@ -194,6 +195,47 @@ func TestValUpdates(t *testing.T) {
 	vals1 = append([]types.ValidatorUpdate{v1}, vals1[1:]...)
 	vals2 = kvstore.getValidators()
 	valsEqual(t, vals1, vals2)
+}
+
+func TestPunishRemovedValidator(t *testing.T) {
+	var (
+		ctx     = t.Context()
+		kvstore = NewInMemoryApplication()
+		vals    = RandVals(2)
+	)
+	for i := range vals {
+		vals[i].Power = 1
+	}
+	_, err := kvstore.InitChain(ctx, &types.RequestInitChain{Validators: vals})
+	require.NoError(t, err)
+
+	removed, err := cryptoencoding.PubKeyFromProto(vals[0].PubKey)
+	require.NoError(t, err)
+
+	finalize := func(height int64) *types.ResponseFinalizeBlock {
+		resp, err := kvstore.FinalizeBlock(ctx, &types.RequestFinalizeBlock{
+			Height: height,
+			Misbehavior: []types.Misbehavior{{
+				Type:      types.MisbehaviorType_DUPLICATE_VOTE,
+				Validator: types.Validator{Address: removed.Address(), Power: 1},
+				Height:    height,
+			}},
+		})
+		require.NoError(t, err)
+		_, err = kvstore.Commit(ctx, &types.RequestCommit{})
+		require.NoError(t, err)
+		return resp
+	}
+
+	// The punishment takes the last of the voting power, which removes the validator.
+	resp := finalize(1)
+	valsEqual(t, []types.ValidatorUpdate{{PubKey: vals[0].PubKey, Power: 0}}, resp.ValidatorUpdates)
+	valsEqual(t, vals[1:], kvstore.getValidators())
+
+	// More evidence against it has nothing left to punish.
+	resp = finalize(2)
+	require.Empty(t, resp.ValidatorUpdates)
+	valsEqual(t, vals[1:], kvstore.getValidators())
 }
 
 func TestCheckTx(t *testing.T) {

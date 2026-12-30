@@ -67,6 +67,8 @@
 
 ### IMPROVEMENTS
 
+- `[store]` export the errors returned when saving blocks and pruning, so callers can match them with `errors.Is` and `errors.As`
+  ([\#6255](https://github.com/cometbft/cometbft/pull/6255))
 - `[state]` use fast validator loading for `BlockExecutor` commit-info paths,
   avoiding unnecessary proposer-priority reconstruction on cache misses
   ([\#6039](https://github.com/cometbft/cometbft/pull/6039))

@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 
@@ -358,18 +357,17 @@ func (bs *BlockStore) LoadSeenCommit(height int64) *types.Commit {
 // PruneBlocks removes block up to (but not including) a height. It returns number of blocks pruned and the evidence retain height - the height at which data needed to prove evidence must not be removed.
 func (bs *BlockStore) PruneBlocks(height int64, state sm.State) (uint64, int64, error) {
 	if height <= 0 {
-		return 0, -1, fmt.Errorf("height must be greater than 0")
+		return 0, -1, ErrPruneInvalidHeight
 	}
 	bs.mtx.RLock()
 	if height > bs.height {
 		bs.mtx.RUnlock()
-		return 0, -1, fmt.Errorf("cannot prune beyond the latest height %v", bs.height)
+		return 0, -1, ErrPruneBeyondLatestHeight{Latest: bs.height}
 	}
 	base := bs.base
 	bs.mtx.RUnlock()
 	if height < base {
-		return 0, -1, fmt.Errorf("cannot prune to height %v, it is lower than base height %v",
-			height, base)
+		return 0, -1, ErrPruneBelowBaseHeight{Height: height, Base: base}
 	}
 
 	pruned := uint64(0)
@@ -539,13 +537,13 @@ func (bs *BlockStore) saveBlockToBatch(
 	hash := block.Hash()
 
 	if g, w := height, bs.Height()+1; bs.Base() > 0 && g != w {
-		return fmt.Errorf("BlockStore can only save contiguous blocks. Wanted %v, got %v", w, g)
+		return ErrNonContiguousBlock{Wanted: w, Got: g}
 	}
 	if !blockParts.IsComplete() {
-		return errors.New("BlockStore can only save complete block part sets")
+		return ErrIncompletePartSet
 	}
 	if height != seenCommit.Height {
-		return fmt.Errorf("BlockStore cannot save seen commit of a different height (block: %d, commit: %d)", height, seenCommit.Height)
+		return ErrSeenCommitHeightMismatch{BlockHeight: height, CommitHeight: seenCommit.Height}
 	}
 
 	// If the block is small, batch save the block parts. Otherwise, save the
@@ -564,9 +562,6 @@ func (bs *BlockStore) saveBlockToBatch(
 	// Save block meta
 	blockMeta := types.NewBlockMeta(block, blockParts)
 	pbm := blockMeta.ToProto()
-	if pbm == nil {
-		return errors.New("nil blockmeta")
-	}
 	metaBytes := mustEncode(pbm)
 	if err := batch.Set(calcBlockMetaKey(height), metaBytes); err != nil {
 		return err

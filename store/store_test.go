@@ -592,10 +592,12 @@ func TestPruneBlocks(t *testing.T) {
 
 	// pruning an empty store should error, even when pruning to 0
 	_, _, err = bs.PruneBlocks(1, state)
-	require.Error(t, err)
+	var beyondErr ErrPruneBeyondLatestHeight
+	require.ErrorAs(t, err, &beyondErr)
+	assert.EqualValues(t, 0, beyondErr.Latest)
 
 	_, _, err = bs.PruneBlocks(0, state)
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrPruneInvalidHeight)
 
 	// make more than 1000 blocks, to test batch deletions
 	for h := int64(1); h <= 1500; h++ {
@@ -628,6 +630,13 @@ func TestPruneBlocks(t *testing.T) {
 
 	require.NotNil(t, bs.LoadBlock(1200))
 	require.Nil(t, bs.LoadBlock(1199))
+
+	// Pruning below the base height should error
+	_, _, err = bs.PruneBlocks(1199, state)
+	var belowBaseErr ErrPruneBelowBaseHeight
+	require.ErrorAs(t, err, &belowBaseErr)
+	assert.EqualValues(t, 1199, belowBaseErr.Height)
+	assert.EqualValues(t, 1200, belowBaseErr.Base)
 
 	// The header and commit for heights 1100 onwards
 	// need to remain to verify evidence
@@ -673,7 +682,9 @@ func TestPruneBlocks(t *testing.T) {
 
 	// Pruning beyond the current height should error
 	_, _, err = bs.PruneBlocks(1501, state)
-	require.Error(t, err)
+	beyondErr = ErrPruneBeyondLatestHeight{}
+	require.ErrorAs(t, err, &beyondErr)
+	assert.EqualValues(t, 1500, beyondErr.Latest)
 
 	// Pruning to the current height should work
 	pruned, _, err = bs.PruneBlocks(1500, state)
@@ -684,6 +695,56 @@ func TestPruneBlocks(t *testing.T) {
 	assert.Nil(t, bs.LoadBlock(1501))
 }
 
+func TestBlockStoreSaveBlockErrors(t *testing.T) {
+	state, bs, cleanup := makeStateAndBlockStore()
+	defer cleanup()
+
+	makeBlock := func(height int64) (*types.Block, *types.PartSet, *types.ExtendedCommit) {
+		block, err := state.MakeBlock(height, nil, new(types.Commit), nil, state.Validators.GetProposer().Address)
+		require.NoError(t, err)
+		partSet, err := block.MakePartSet(types.BlockPartSizeBytes)
+		require.NoError(t, err)
+		return block, partSet, makeTestExtCommit(height, cmttime.Now())
+	}
+
+	save := func(block *types.Block, parts *types.PartSet, commit *types.ExtendedCommit) error {
+		_, _, panicErr := doFn(func() (any, error) {
+			bs.SaveBlockWithExtendedCommit(block, parts, commit)
+			return nil, nil
+		})
+		return panicErr
+	}
+
+	block1, parts1, commit1 := makeBlock(1)
+	require.NoError(t, save(block1, parts1, commit1))
+
+	// Saving a block that does not follow the latest height.
+	block3, parts3, commit3 := makeBlock(3)
+	err := save(block3, parts3, commit3)
+	var nonContiguous ErrNonContiguousBlock
+	require.ErrorAs(t, err, &nonContiguous)
+	assert.EqualValues(t, 2, nonContiguous.Wanted)
+	assert.EqualValues(t, 3, nonContiguous.Got)
+
+	block2, parts2, commit2 := makeBlock(2)
+
+	// Saving a block with an incomplete part set.
+	incomplete := types.NewPartSetFromHeader(types.PartSetHeader{Total: 2})
+	err = save(block2, incomplete, commit2)
+	require.ErrorIs(t, err, ErrIncompletePartSet)
+
+	// Saving a block with a seen commit of a different height.
+	wrongCommit := makeTestExtCommit(5, cmttime.Now())
+	err = save(block2, parts2, wrongCommit)
+	var heightMismatch ErrSeenCommitHeightMismatch
+	require.ErrorAs(t, err, &heightMismatch)
+	assert.EqualValues(t, 2, heightMismatch.BlockHeight)
+	assert.EqualValues(t, 5, heightMismatch.CommitHeight)
+
+	// The valid block saves fine.
+	require.NoError(t, save(block2, parts2, commit2))
+	assert.EqualValues(t, 2, bs.Height())
+}
 func TestLoadBlockMeta(t *testing.T) {
 	bs, db := newInMemoryBlockStore()
 	height := int64(10)

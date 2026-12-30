@@ -81,9 +81,10 @@ type Switch struct {
 	msgTypeByChID map[byte]proto.Message
 	peers         *PeerSet
 	dialing       *cmap.CMap
-	reconnecting  *cmap.CMap
-	nodeInfo      NodeInfo // our node info
-	nodeKey       *NodeKey // our node privkey
+	reconnecting  *cmap.CMap // peer ID -> whether to dial again once connected
+	reconnectMtx  sync.Mutex // guards the values of reconnecting
+	nodeInfo      NodeInfo   // our node info
+	nodeKey       *NodeKey   // our node privkey
 	addrBook      AddrBook
 	// peers addresses with whom we'll maintain constant connection
 	persistentPeersAddrs []*NetAddress
@@ -453,25 +454,51 @@ func (sw *Switch) stopAndRemovePeer(peer Peer, reason any) {
 //   - ie. if we're getting ErrDuplicatePeer we can stop
 //     because the addrbook got us the peer back already
 func (sw *Switch) reconnectToPeer(addr *NetAddress) {
-	if sw.reconnecting.Has(string(addr.ID)) {
+	id := string(addr.ID)
+
+	sw.reconnectMtx.Lock()
+	if sw.reconnecting.Has(id) {
+		// A routine is already reconnecting to this peer. It may be about to
+		// return because it has connected to the peer, when that connection
+		// is the one that has just failed. Ask it to dial again before it
+		// returns: otherwise nothing would reconnect to the peer.
+		sw.reconnecting.Set(id, true)
+		sw.reconnectMtx.Unlock()
 		return
 	}
-	sw.reconnecting.Set(string(addr.ID), addr)
-	defer sw.reconnecting.Delete(string(addr.ID))
+	sw.reconnecting.Set(id, false)
+	sw.reconnectMtx.Unlock()
 
+	for {
+		done := sw.dialUntilConnected(addr)
+
+		sw.reconnectMtx.Lock()
+		redial, _ := sw.reconnecting.Get(id).(bool)
+		if !done || !redial {
+			sw.reconnecting.Delete(id)
+			sw.reconnectMtx.Unlock()
+			return
+		}
+		sw.reconnecting.Set(id, false)
+		sw.reconnectMtx.Unlock()
+	}
+}
+
+// dialUntilConnected dials addr until the peer is connected, with the
+// intervals described in reconnectToPeer. It returns false if it stopped
+// trying, because the switch is not running or the attempts ran out.
+func (sw *Switch) dialUntilConnected(addr *NetAddress) bool {
 	start := time.Now()
 	sw.Logger.Info("Reconnecting to peer", "addr", addr)
 
 	for i := 0; i < reconnectAttempts; i++ {
 		if !sw.IsRunning() {
-			return
+			return false
 		}
 
-		err := sw.DialPeerWithAddress(addr)
+		err := sw.redialPeer(addr)
 		if err == nil {
-			return // success
-		} else if _, ok := err.(ErrCurrentlyDialingOrExistingAddress); ok {
-			return
+			return true // success
 		}
 
 		sw.Logger.Info("Error reconnecting to peer. Trying again", "tries", i, "err", err, "addr", addr)
@@ -484,22 +511,43 @@ func (sw *Switch) reconnectToPeer(addr *NetAddress) {
 		"addr", addr, "elapsed", time.Since(start))
 	for i := 1; i <= reconnectBackOffAttempts; i++ {
 		if !sw.IsRunning() {
-			return
+			return false
 		}
 
 		// sleep an exponentially increasing amount
 		sleepIntervalSeconds := math.Pow(reconnectBackOffBaseSeconds, float64(i))
 		sw.randomSleep(time.Duration(sleepIntervalSeconds) * time.Second)
 
-		err := sw.DialPeerWithAddress(addr)
+		err := sw.redialPeer(addr)
 		if err == nil {
-			return // success
-		} else if _, ok := err.(ErrCurrentlyDialingOrExistingAddress); ok {
-			return
+			return true // success
 		}
 		sw.Logger.Info("Error reconnecting to peer. Trying again", "tries", i, "err", err, "addr", addr)
 	}
 	sw.Logger.Error("Failed to reconnect to peer. Giving up", "addr", addr, "elapsed", time.Since(start))
+	return false
+}
+
+// redialPeer dials addr for reconnectToPeer. It returns nil if the peer is
+// connected, whoever dialed it, or if a peer with the same IP is and duplicate
+// IPs are not allowed.
+func (sw *Switch) redialPeer(addr *NetAddress) error {
+	// A request to dial again that was made before this dial is met by it.
+	sw.reconnectMtx.Lock()
+	sw.reconnecting.Set(string(addr.ID), false)
+	sw.reconnectMtx.Unlock()
+
+	err := sw.DialPeerWithAddress(addr)
+	if _, ok := err.(ErrCurrentlyDialingOrExistingAddress); !ok {
+		return err
+	}
+	if sw.peers.Has(addr.ID) || (!sw.config.AllowDuplicateIP && sw.peers.HasIP(addr.IP)) {
+		return nil
+	}
+	// Another routine is dialing the peer. Its dial counts as a success even
+	// if the peer fails before the dial returns, in which case this routine
+	// is the only one left to reconnect: try again.
+	return err
 }
 
 // SetAddrBook allows to set address book on Switch.

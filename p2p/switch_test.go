@@ -1105,3 +1105,135 @@ func TestSwitchMsgBytesFilter(t *testing.T) {
 		return sw2.Peers().Size() == 0
 	}, 5*time.Second, 50*time.Millisecond)
 }
+
+// flakyRemote accepts connections and completes the handshake on each. It
+// closes the first failures connections right after the handshake, as a node
+// does that still holds an earlier connection from the dialer ("duplicate
+// ID"), and keeps the following ones open.
+type flakyRemote struct {
+	rp       *remotePeer
+	failures int64
+	accepted atomic.Int64
+}
+
+func newFlakyRemote(t *testing.T, failures int64) *flakyRemote {
+	t.Helper()
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	privKey := ed25519.GenPrivKey()
+	fr := &flakyRemote{
+		rp: &remotePeer{
+			PrivKey:  privKey,
+			Config:   cfg,
+			addr:     NewNetAddress(PubKeyToID(privKey.PubKey()), l.Addr()),
+			channels: []byte{testCh},
+			listener: l,
+		},
+		failures: failures,
+	}
+
+	var (
+		mtx   sync.Mutex
+		conns []net.Conn
+	)
+	t.Cleanup(func() {
+		_ = l.Close()
+		mtx.Lock()
+		defer mtx.Unlock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	})
+
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				pc, err := testInboundPeerConn(c, fr.rp.Config, fr.rp.PrivKey)
+				if err == nil {
+					_, err = handshake(pc.conn, time.Second, fr.rp.nodeInfo())
+				}
+				if err != nil || fr.accepted.Add(1) <= fr.failures {
+					_ = c.Close()
+					return
+				}
+				mtx.Lock()
+				conns = append(conns, c)
+				mtx.Unlock()
+			}()
+		}
+	}()
+
+	return fr
+}
+
+// slowAddPeerReactor takes a while to add a peer, as the reactors of a node do.
+type slowAddPeerReactor struct {
+	BaseReactor
+	delay time.Duration
+}
+
+func (*slowAddPeerReactor) GetChannels() []*conn.ChannelDescriptor {
+	return []*conn.ChannelDescriptor{{ID: testCh, Priority: 1}}
+}
+
+func (r *slowAddPeerReactor) AddPeer(Peer) { time.Sleep(r.delay) }
+
+func makeSwitchWithSlowAddPeer(t *testing.T, persistentPeer *NetAddress) *Switch {
+	t.Helper()
+
+	sw := MakeSwitch(cfg, 1, func(_ int, sw *Switch) *Switch {
+		r := &slowAddPeerReactor{delay: 100 * time.Millisecond}
+		r.BaseReactor = *NewBaseReactor("slow", r)
+		sw.AddReactor("slow", r)
+		return sw
+	})
+	require.NoError(t, sw.AddPersistentPeers([]string{persistentPeer.String()}))
+	require.NoError(t, sw.Start())
+	t.Cleanup(func() { _ = sw.Stop() })
+
+	return sw
+}
+
+// A persistent peer that fails while the routine that reconnected to it is
+// still adding it must be dialed again.
+func TestSwitchReconnectsToPersistentPeerThatFailsWhileBeingAdded(t *testing.T) {
+	fr := newFlakyRemote(t, 3)
+	sw := makeSwitchWithSlowAddPeer(t, fr.rp.addr)
+
+	go sw.reconnectToPeer(fr.rp.addr)
+
+	// the failing connections are in the peer set for a moment as well. A
+	// connection that fails before it is added to the set is a failed dial,
+	// which is repeated after reconnectInterval: allow for one.
+	require.Eventually(t, func() bool { return fr.accepted.Load() == 4 && sw.Peers().Has(fr.rp.ID()) },
+		reconnectInterval+dialRandomizerIntervalMilliseconds*time.Millisecond+5*time.Second, 10*time.Millisecond,
+		"persistent peer was not dialed again")
+
+	// the peer stays connected and the reconnect routine ends.
+	require.Eventually(t, func() bool { return !sw.reconnecting.Has(string(fr.rp.ID())) },
+		time.Second, 10*time.Millisecond)
+	require.True(t, sw.Peers().Has(fr.rp.ID()))
+	require.EqualValues(t, 4, fr.accepted.Load())
+}
+
+// Same as above when the peer was not dialed by reconnectToPeer, but as on
+// node start: the reconnect routine finds the address still being dialed.
+func TestSwitchReconnectsToPersistentPeerThatFailsDuringFirstDial(t *testing.T) {
+	fr := newFlakyRemote(t, 1)
+	sw := makeSwitchWithSlowAddPeer(t, fr.rp.addr)
+
+	// the dial returns an error if the peer fails before it is added to the
+	// peer set, and nil if it fails after: the peer is reconnected to either way.
+	_ = sw.DialPeerWithAddress(fr.rp.addr)
+
+	// reconnectInterval and its randomization pass before the second dial.
+	require.Eventually(t, func() bool { return fr.accepted.Load() == 2 && sw.Peers().Has(fr.rp.ID()) },
+		reconnectInterval+dialRandomizerIntervalMilliseconds*time.Millisecond+2*time.Second, 10*time.Millisecond,
+		"persistent peer was not dialed again")
+}

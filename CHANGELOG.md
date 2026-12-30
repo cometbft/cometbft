@@ -26,6 +26,9 @@
   ([\#6101](https://github.com/cometbft/cometbft/issues/6101))
 - `[p2p]` make `MultiplexTransport.Close` idempotent so a second call no longer panics with "close of closed channel"
   ([\#6203](https://github.com/cometbft/cometbft/pull/6203))
+- `[p2p]` fix a persistent peer never being dialed again when it failed while the routine that
+  reconnected to it was still adding it, or during its first dial
+  ([\#6257](https://github.com/cometbft/cometbft/issues/6257))
 - `[rpc]` reject out-of-range `/genesis_chunked` indices that wrap to a negative int instead of panicking
   ([\#6070](https://github.com/cometbft/cometbft/pull/6070))
 - `[lp2p]` size the system-wide connection limit in custom limits mode from `max_peers` instead of `max_peer_streams`

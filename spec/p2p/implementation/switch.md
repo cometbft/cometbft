@@ -39,8 +39,8 @@ associated with the peer.
 
 If the transport fails to establish a connection with the peer that is configured
 as a persistent peer, the switch spawns a routine to [reconnect to the peer](#reconnect-to-peer).
-If the peer is already in the `reconnecting` state, the spawned routine has no
-effect and returns immediately.
+If the peer is already in the `reconnecting` state, the spawned routine only
+records a request to dial the peer again and returns immediately.
 This is in fact a likely scenario, as the `reconnectToPeer` routine relies on
 this same `DialPeerWithAddress` method for dialing peers.
 
@@ -80,14 +80,24 @@ by their IDs (string).
 This should ensure that a single instance of this method is running at any time.
 The peer is kept in this map while this method is running for it: it is set on
 the beginning, and removed when the method returns for whatever reason.
-If the peer is already in the `reconnecting` state, nothing is done.
+If the peer is already in the `reconnecting` state, the method records, in the
+value the map holds for the peer, a request to dial it again, and returns.
+The running instance drops the request before each connection attempt, as the
+attempt serves it, and checks it before returning: if a request was recorded
+after its last attempt started, it starts the connection attempts over.
+The peer it connected to may be the one whose failure caused the request, in
+which case no other routine would reconnect to it.
+A request is not served once the instance gave up or the switch is stopped.
 
 The remaining of the method performs multiple connection attempts to the peer,
 via `DialPeerWithAddress` method.
-If a connection attempt succeeds, the methods returns and the routine finishes.
+If a connection attempt succeeds, the attempts end.
 The same applies when an `ErrCurrentlyDialingOrExistingAddress` error is
-returned by the dialing method, as it indicates that peer is already connected
-or that another routine is attempting to (re)connect to it.
+returned by the dialing method and the peer is in the peer set, or a peer with
+the same IP is and duplicate IPs are not allowed.
+When the error is returned for another reason, another routine is dialing the
+peer: the attempt counts as failed and is repeated, since the peer can fail
+before that other routine returns, with no routine left to reconnect to it.
 
 A first set of connection attempts is done at (about) regular intervals.
 More precisely, between two attempts, the switch waits for a interval of

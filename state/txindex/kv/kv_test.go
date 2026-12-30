@@ -723,12 +723,14 @@ func TestTxSearchMultipleTxs(t *testing.T) {
 	txResult.Height = 10
 	require.NoError(t, indexer.Index(txResult))
 
-	// the hashes come in chain order, each tx once at its latest place
+	// the hashes come in chain order, each tx once at its latest place that
+	// matches the query
 	hash := func(r *abci.TxResult) []byte { return types.Tx(r.Tx).Hash() }
 	bob, alice, jack, mike := hash(txResult), hash(txResult2), hash(txResult3), hash(txResult4)
 	for s, txs := range map[string][][]byte{
 		`account.number >= 1`: {jack, alice, bob},
 		`tx.height >= 1`:      {jack, alice, mike, bob},
+		`tx.height <= 2`:      {jack, alice, bob, mike},
 	} {
 		hashes, err := indexer.SearchHashes(ctx, query.MustCompile(s))
 		require.NoError(t, err)

@@ -3,12 +3,15 @@ package core
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
+	abci "github.com/cometbft/cometbft/abci/types"
 	cmtmath "github.com/cometbft/cometbft/libs/math"
 	cmtquery "github.com/cometbft/cometbft/libs/pubsub/query"
 	ctypes "github.com/cometbft/cometbft/rpc/core/types"
 	rpctypes "github.com/cometbft/cometbft/rpc/jsonrpc/types"
+	"github.com/cometbft/cometbft/state/txindex"
 	"github.com/cometbft/cometbft/state/txindex/null"
 	"github.com/cometbft/cometbft/types"
 )
@@ -72,33 +75,48 @@ func (env *Environment) TxSearch(
 		return nil, err
 	}
 
-	results, err := env.TxIndexer.Search(ctx.Context(), q)
-	if err != nil {
-		return nil, err
-	}
-
-	// sort results (must be done before pagination)
-	switch orderBy {
-	case "desc":
-		sort.Slice(results, func(i, j int) bool {
-			if results[i].Height == results[j].Height {
-				return results[i].Index > results[j].Index
-			}
-			return results[i].Height > results[j].Height
-		})
-	case "asc", "":
-		sort.Slice(results, func(i, j int) bool {
-			if results[i].Height == results[j].Height {
-				return results[i].Index < results[j].Index
-			}
-			return results[i].Height < results[j].Height
-		})
-	default:
+	desc := orderBy == "desc"
+	if !desc && orderBy != "asc" && orderBy != "" {
 		return nil, errors.New("expected order_by to be either `asc` or `desc` or empty")
 	}
 
+	// The matches in the order asked for: how many, and the result of the i-th.
+	// An indexer that can search for hashes spares loading the results that are
+	// not on the page.
+	var (
+		totalCount int
+		result     func(i int) (*abci.TxResult, error)
+	)
+	if indexer, ok := env.TxIndexer.(txindex.HashSearcher); ok {
+		hashes, err := indexer.SearchHashes(ctx.Context(), q)
+		if err != nil {
+			return nil, err
+		}
+		if desc {
+			slices.Reverse(hashes)
+		}
+		totalCount = len(hashes)
+		result = func(i int) (*abci.TxResult, error) { return env.TxIndexer.Get(hashes[i]) }
+	} else {
+		results, err := env.TxIndexer.Search(ctx.Context(), q)
+		if err != nil {
+			return nil, err
+		}
+		sort.Slice(results, func(i, j int) bool {
+			a, b := results[i], results[j]
+			if desc {
+				a, b = b, a
+			}
+			if a.Height == b.Height {
+				return a.Index < b.Index
+			}
+			return a.Height < b.Height
+		})
+		totalCount = len(results)
+		result = func(i int) (*abci.TxResult, error) { return results[i], nil }
+	}
+
 	// paginate results
-	totalCount := len(results)
 	perPage := env.validatePerPage(perPagePtr)
 
 	page, err := validatePage(pagePtr, perPage, totalCount)
@@ -111,7 +129,10 @@ func (env *Environment) TxSearch(
 
 	apiResults := make([]*ctypes.ResultTx, 0, pageSize)
 	for i := skipCount; i < skipCount+pageSize; i++ {
-		r := results[i]
+		r, err := result(i)
+		if err != nil {
+			return nil, err
+		}
 
 		var proof types.TxProof
 		if prove {

@@ -666,9 +666,11 @@ func TestTxIndexDuplicatePreviouslySuccessful(t *testing.T) {
 func TestTxSearchMultipleTxs(t *testing.T) {
 	indexer := NewTxIndex(db.NewMemDB())
 
-	// indexed first, but bigger height (to test the order of transactions)
+	// indexed first, but bigger height (to test the order of transactions);
+	// two of its events match the query below
 	txResult := txResultWithEvents([]abci.Event{
 		{Type: "account", Attributes: []abci.EventAttribute{{Key: "number", Value: "1", Index: true}}},
+		{Type: "account", Attributes: []abci.EventAttribute{{Key: "number", Value: "4", Index: true}}},
 	})
 
 	txResult.Tx = types.Tx("Bob's account")
@@ -711,10 +713,29 @@ func TestTxSearchMultipleTxs(t *testing.T) {
 
 	ctx := context.Background()
 
-	results, err := indexer.Search(ctx, query.MustCompile(`account.number >= 1`))
+	q := query.MustCompile(`account.number >= 1`)
+	results, err := indexer.Search(ctx, q)
 	assert.NoError(t, err)
 
 	require.Len(t, results, 3)
+
+	// Bob's tx is included again in a later block
+	txResult.Height = 10
+	require.NoError(t, indexer.Index(txResult))
+
+	// the hashes come in chain order, each tx once at its latest place that
+	// matches the query
+	hash := func(r *abci.TxResult) []byte { return types.Tx(r.Tx).Hash() }
+	bob, alice, jack, mike := hash(txResult), hash(txResult2), hash(txResult3), hash(txResult4)
+	for s, txs := range map[string][][]byte{
+		`account.number >= 1`: {jack, alice, bob},
+		`tx.height >= 1`:      {jack, alice, mike, bob},
+		`tx.height <= 2`:      {jack, alice, bob, mike},
+	} {
+		hashes, err := indexer.SearchHashes(ctx, query.MustCompile(s))
+		require.NoError(t, err)
+		require.Equal(t, txs, hashes, s)
+	}
 }
 
 func txResultWithEvents(events []abci.Event) *abci.TxResult {

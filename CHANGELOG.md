@@ -74,6 +74,8 @@
   voting power, so it no longer replays proposer priorities from the last
   stored validator set on every call
   ([\#6226](https://github.com/cometbft/cometbft/pull/6226))
+- `[state/indexer]` `tx_search` loads only the results of the requested page
+  ([\#6254](https://github.com/cometbft/cometbft/pull/6254))
 
 ### FEATURES
 

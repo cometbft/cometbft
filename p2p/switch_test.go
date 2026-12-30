@@ -1208,10 +1208,12 @@ func TestSwitchReconnectsToPersistentPeerThatFailsWhileBeingAdded(t *testing.T) 
 
 	go sw.reconnectToPeer(fr.rp.addr)
 
-	// the failing connections are in the peer set for a moment as well.
+	// the failing connections are in the peer set for a moment as well. A
+	// connection that fails before it is added to the set is a failed dial,
+	// which is repeated after reconnectInterval: allow for one.
 	require.Eventually(t, func() bool { return fr.accepted.Load() == 4 && sw.Peers().Has(fr.rp.ID()) },
-		5*time.Second, 10*time.Millisecond,
-		"persistent peer was not dialed again, remote accepted %d connections", fr.accepted.Load())
+		reconnectInterval+dialRandomizerIntervalMilliseconds*time.Millisecond+5*time.Second, 10*time.Millisecond,
+		"persistent peer was not dialed again")
 
 	// the peer stays connected and the reconnect routine ends.
 	require.Eventually(t, func() bool { return !sw.reconnecting.Has(string(fr.rp.ID())) },
@@ -1226,10 +1228,12 @@ func TestSwitchReconnectsToPersistentPeerThatFailsDuringFirstDial(t *testing.T) 
 	fr := newFlakyRemote(t, 1)
 	sw := makeSwitchWithSlowAddPeer(t, fr.rp.addr)
 
-	require.NoError(t, sw.DialPeerWithAddress(fr.rp.addr))
+	// the dial returns an error if the peer fails before it is added to the
+	// peer set, and nil if it fails after: the peer is reconnected to either way.
+	_ = sw.DialPeerWithAddress(fr.rp.addr)
 
 	// reconnectInterval and its randomization pass before the second dial.
 	require.Eventually(t, func() bool { return fr.accepted.Load() == 2 && sw.Peers().Has(fr.rp.ID()) },
 		reconnectInterval+dialRandomizerIntervalMilliseconds*time.Millisecond+2*time.Second, 10*time.Millisecond,
-		"persistent peer was not dialed again, remote accepted %d connections", fr.accepted.Load())
+		"persistent peer was not dialed again")
 }

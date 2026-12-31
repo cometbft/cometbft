@@ -12,6 +12,7 @@ import (
 )
 
 func TestUnmarshal(t *testing.T) {
+	const ws = " \t\r\n"
 	i64Nil := (*int64)(nil)
 	str := "string"
 	strPtr := &str
@@ -24,6 +25,18 @@ func TestUnmarshal(t *testing.T) {
 		value any
 		err   bool
 	}{
+		"padded int64":        {ws + `"42"` + ws, int64(42), false},
+		"padded uint64":       {ws + `"42"` + ws, uint64(42), false},
+		"padded time":         {ws + `"2026-11-06T12:00:00Z"` + ws, time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC), false},
+		"padded bool":         {ws + "true" + ws, true, false},
+		"padded bytes":        {ws + `"AQID"` + ws, []byte{1, 2, 3}, false},
+		"empty input":         {"", int64(0), true},
+		"whitespace only":     {ws, int64(0), true},
+		"padded number":       {" 42 ", int64(0), true},
+		"vertical tab":        {"\vtrue", true, true},
+		"form feed":           {"true\f", true, true},
+		"nonbreaking space":   {"\u00a0true", true, true},
+		"multiple values":     {` "42" "43" `, int64(0), true},
 		"bool true":           {"true", true, false},
 		"bool false":          {"false", false, false},
 		"float32":             {"3.14", float32(3.14), false},
@@ -148,4 +161,14 @@ func TestUnmarshal(t *testing.T) {
 			assert.Equal(t, tc.value, actual)
 		})
 	}
+}
+
+func TestUnmarshalPaddedNull(t *testing.T) {
+	ptr := new(int64)
+	assert.NoError(t, json.Unmarshal([]byte(" \t\r\nnull \t\r\n"), &ptr))
+	assert.Nil(t, ptr)
+
+	values := map[string]int64{"height": 42}
+	assert.NoError(t, json.Unmarshal([]byte(" \t\r\nnull \t\r\n"), &values))
+	assert.Nil(t, values)
 }

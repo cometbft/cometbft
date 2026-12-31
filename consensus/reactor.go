@@ -98,10 +98,13 @@ func (conR *Reactor) OnStart() error {
 		conR.Logger.Info("Starting reactor in sync mode: consensus protocols will start once sync completes")
 	}
 
+	if err := conR.subscribeToBroadcastEvents(); err != nil {
+		conR.unsubscribeFromBroadcastEvents()
+		return err
+	}
+
 	// start routine that computes peer statistics for evaluating peer quality
 	go conR.peerStatsRoutine()
-
-	conR.subscribeToBroadcastEvents()
 
 	if !conR.WaitSync() {
 		err := conR.conS.Start()
@@ -437,7 +440,8 @@ func (conR *Reactor) IngestVerifiedBlock(block IngestCandidate) error {
 // subscribeToBroadcastEvents subscribes for new round steps and votes
 // using internal pubsub defined on state to broadcast
 // them to peers upon receiving.
-func (conR *Reactor) subscribeToBroadcastEvents() {
+// It returns the first registration error so the reactor can abort startup.
+func (conR *Reactor) subscribeToBroadcastEvents() error {
 	const subscriber = "consensus-reactor"
 	err := conR.conS.evsw.AddListenerForEvent(
 		subscriber,
@@ -453,6 +457,7 @@ func (conR *Reactor) subscribeToBroadcastEvents() {
 	)
 	if err != nil {
 		conR.Logger.Error("Error adding listener for NewRoundStep events", "err", err)
+		return err
 	}
 
 	err = conR.conS.evsw.AddListenerForEvent(
@@ -469,6 +474,7 @@ func (conR *Reactor) subscribeToBroadcastEvents() {
 	)
 	if err != nil {
 		conR.Logger.Error("Error adding listener for ValidBlock events", "err", err)
+		return err
 	}
 
 	err = conR.conS.evsw.AddListenerForEvent(
@@ -487,6 +493,7 @@ func (conR *Reactor) subscribeToBroadcastEvents() {
 	)
 	if err != nil {
 		conR.Logger.Error("Error adding listener for Vote events", "err", err)
+		return err
 	}
 
 	err = conR.conS.evsw.AddListenerForEvent(
@@ -501,7 +508,10 @@ func (conR *Reactor) subscribeToBroadcastEvents() {
 	)
 	if err != nil {
 		conR.Logger.Error("Error adding listener for NewConsensusParams event", "err", err)
+		return err
 	}
+
+	return nil
 }
 
 // Safely update the reactor's view of most recent consensus params.

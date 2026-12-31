@@ -472,3 +472,68 @@ func TestSignerUnexpectedResponse(t *testing.T) {
 		assert.ErrorIs(t, e, cmterrors.ErrRequiredField{Field: "response"})
 	}
 }
+
+// A remote signer only signs: the node has already decided which block it votes
+// for, so a response naming a different block must be rejected rather than
+// adopted as the node's own vote.
+func TestSignerRejectsMismatchedResponse(t *testing.T) {
+	for _, tc := range getSignerTestCases(t) {
+		tc.signerServer.SetRequestHandler(func(
+			privVal types.PrivValidator,
+			req privvalproto.Message,
+			chainID string,
+		) (privvalproto.Message, error) {
+			res, err := DefaultValidationRequestHandler(privVal, req, chainID)
+			if err != nil {
+				return res, err
+			}
+			switch r := res.Sum.(type) {
+			case *privvalproto.Message_SignedVoteResponse:
+				r.SignedVoteResponse.Vote.BlockID.Hash = cmtrand.Bytes(tmhash.Size)
+			case *privvalproto.Message_SignedProposalResponse:
+				r.SignedProposalResponse.Proposal.Height++
+			}
+			return res, nil
+		})
+
+		t.Cleanup(func() {
+			if err := tc.signerServer.Stop(); err != nil {
+				t.Error(err)
+			}
+		})
+		t.Cleanup(func() {
+			if err := tc.signerClient.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+
+		ts := time.Now()
+		hash := cmtrand.Bytes(tmhash.Size)
+		blockID := types.BlockID{Hash: hash, PartSetHeader: types.PartSetHeader{Hash: hash, Total: 2}}
+
+		vote := (&types.Vote{
+			Type:             cmtproto.PrecommitType,
+			Height:           1,
+			Round:            2,
+			BlockID:          blockID,
+			Timestamp:        ts,
+			ValidatorAddress: cmtrand.Bytes(crypto.AddressSize),
+			ValidatorIndex:   1,
+		}).ToProto()
+		require.ErrorIs(t, tc.signerClient.SignVote(tc.chainID, vote), ErrSignedMsgMismatch)
+		assert.Equal(t, hash, vote.BlockID.Hash)
+		assert.Nil(t, vote.Signature)
+
+		proposal := (&types.Proposal{
+			Type:      cmtproto.ProposalType,
+			Height:    1,
+			Round:     2,
+			POLRound:  2,
+			BlockID:   blockID,
+			Timestamp: ts,
+		}).ToProto()
+		require.ErrorIs(t, tc.signerClient.SignProposal(tc.chainID, proposal), ErrSignedMsgMismatch)
+		assert.EqualValues(t, 1, proposal.Height)
+		assert.Nil(t, proposal.Signature)
+	}
+}

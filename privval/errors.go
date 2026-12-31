@@ -21,6 +21,10 @@ var (
 	ErrWriteTimeout      = errors.New("endpoint write timed out")
 )
 
+// ErrSignedMsgMismatch is returned when the remote signer answers with a vote
+// or proposal other than the one it was asked to sign.
+var ErrSignedMsgMismatch = errors.New("remote signer signed a different message than requested")
+
 // RemoteSignerError allows (remote) validators to include meaningful error
 // descriptions in their reply.
 type RemoteSignerError struct {

@@ -2,6 +2,7 @@ package consensus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -24,6 +25,7 @@ import (
 	"github.com/cometbft/cometbft/crypto/tmhash"
 	"github.com/cometbft/cometbft/libs/bits"
 	"github.com/cometbft/cometbft/libs/bytes"
+	"github.com/cometbft/cometbft/libs/events"
 	"github.com/cometbft/cometbft/libs/json"
 	"github.com/cometbft/cometbft/libs/log"
 	cmtrand "github.com/cometbft/cometbft/libs/rand"
@@ -1305,3 +1307,48 @@ func (app *consensusParamsUpdatingApp) FinalizeBlock(
 }
 
 //
+
+type failingBroadcastSwitch struct {
+	events.EventSwitch
+	failOn    string
+	err       error
+	attempted []string
+	removed   string
+}
+
+func (s *failingBroadcastSwitch) AddListenerForEvent(id, event string, cb events.EventCallback) error {
+	s.attempted = append(s.attempted, event)
+	if event == s.failOn {
+		return s.err
+	}
+	return s.EventSwitch.AddListenerForEvent(id, event, cb)
+}
+
+func (s *failingBroadcastSwitch) RemoveListener(id string) {
+	s.removed = id
+	s.EventSwitch.RemoveListener(id)
+}
+
+func TestReactorStartFailsOnBroadcastSubscriptionError(t *testing.T) {
+	broadcasts := []string{
+		types.EventNewRoundStep,
+		types.EventValidBlock,
+		types.EventVote,
+		types.EventNewConsensusParams,
+	}
+	for i, event := range broadcasts {
+		t.Run(event, func(t *testing.T) {
+			sw := &failingBroadcastSwitch{
+				EventSwitch: events.NewEventSwitch(),
+				failOn:      event,
+				err:         errors.New("listener registration failed"),
+			}
+			// Sync mode isolates reactor startup from consensus state startup.
+			reactor := NewReactor(&State{evsw: sw}, true)
+			require.ErrorIs(t, reactor.Start(), sw.err)
+			require.False(t, reactor.IsRunning())
+			require.Equal(t, broadcasts[:i+1], sw.attempted)
+			require.Equal(t, "consensus-reactor", sw.removed)
+		})
+	}
+}

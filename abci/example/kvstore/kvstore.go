@@ -203,7 +203,7 @@ func (app *Application) FinalizeBlock(_ context.Context, req *types.RequestFinal
 		if ev.Type == types.MisbehaviorType_DUPLICATE_VOTE {
 			addr := string(ev.Validator.Address)
 			if pubKey, ok := app.valAddrToPubKeyMap[addr]; ok {
-				app.valUpdates = append(app.valUpdates, types.ValidatorUpdate{
+				app.appendValUpdate(types.ValidatorUpdate{
 					PubKey: pubKey,
 					Power:  ev.Validator.Power - 1,
 				})
@@ -222,7 +222,7 @@ func (app *Application) FinalizeBlock(_ context.Context, req *types.RequestFinal
 			if err != nil {
 				panic(err)
 			}
-			app.valUpdates = append(app.valUpdates, types.UpdateValidator(pubKey, power, keyType))
+			app.appendValUpdate(types.UpdateValidator(pubKey, power, keyType))
 		} else {
 			app.stagedTxs = append(app.stagedTxs, tx)
 		}
@@ -320,6 +320,22 @@ func (app *Application) FinalizeBlock(_ context.Context, req *types.RequestFinal
 		}
 	}
 	return response, nil
+}
+
+// appendValUpdate records a validator update for the block. An ABCI application
+// can return at most one update per validator in a block, so a later update for
+// the same public key replaces an earlier one. This keeps the result equal to
+// applying the updates in order, where the last update for a validator wins:
+// several duplicate-vote evidence entries for one validator in the same block
+// produce a single update rather than one per entry.
+func (app *Application) appendValUpdate(update types.ValidatorUpdate) {
+	for i, existing := range app.valUpdates {
+		if existing.PubKey.Equal(update.PubKey) {
+			app.valUpdates[i] = update
+			return
+		}
+	}
+	app.valUpdates = append(app.valUpdates, update)
 }
 
 // Commit is called after FinalizeBlock and after Tendermint state which includes the updates to

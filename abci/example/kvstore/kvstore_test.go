@@ -14,6 +14,7 @@ import (
 	abcicli "github.com/cometbft/cometbft/abci/client"
 	abciserver "github.com/cometbft/cometbft/abci/server"
 	"github.com/cometbft/cometbft/abci/types"
+	cryptoencoding "github.com/cometbft/cometbft/crypto/encoding"
 )
 
 const (
@@ -238,6 +239,132 @@ func TestClientServer(t *testing.T) {
 	gclient, _, err := makeClientServer(t, kvstore, t.TempDir(), "grpc")
 	require.NoError(t, err)
 	runClientTests(ctx, t, gclient)
+}
+
+func TestValUpdatesDuplicateMisbehavior(t *testing.T) {
+	testCases := []struct {
+		name  string
+		power int64
+	}{
+		{name: "decreased power", power: 10},
+		{name: "removed validator", power: 1},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			kvstore := NewInMemoryApplication()
+			val, misbehavior := initValidatorWithMisbehavior(t, kvstore, tc.power)
+
+			res, err := kvstore.FinalizeBlock(ctx, &types.RequestFinalizeBlock{
+				Height:      1,
+				Misbehavior: []types.Misbehavior{misbehavior, misbehavior},
+			})
+			require.NoError(t, err)
+			require.Len(t, res.ValidatorUpdates, 1)
+			require.True(t, val.PubKey.Equal(res.ValidatorUpdates[0].PubKey))
+			require.Equal(t, val.Power-1, res.ValidatorUpdates[0].Power)
+
+			_, err = kvstore.Commit(ctx, &types.RequestCommit{})
+			require.NoError(t, err)
+
+			var expected []types.ValidatorUpdate
+			if val.Power > 1 {
+				expected = []types.ValidatorUpdate{{PubKey: val.PubKey, Power: val.Power - 1}}
+			}
+			valsEqual(t, expected, kvstore.getValidators())
+		})
+	}
+}
+
+func TestValUpdatesDuplicateValidatorTx(t *testing.T) {
+	ctx := t.Context()
+	kvstore := NewInMemoryApplication()
+
+	pubKey := make([]byte, 32)
+	pubKey[0] = 1
+	val := types.UpdateValidator(pubKey, 10, "")
+	_, err := kvstore.InitChain(ctx, &types.RequestInitChain{
+		Validators: []types.ValidatorUpdate{val},
+	})
+	require.NoError(t, err)
+
+	tx1 := MakeValSetChangeTx(val.PubKey, 20)
+	tx2 := MakeValSetChangeTx(val.PubKey, 30)
+	res, err := kvstore.FinalizeBlock(ctx, &types.RequestFinalizeBlock{
+		Height: 1,
+		Txs:    [][]byte{tx1, tx2},
+	})
+	require.NoError(t, err)
+	require.Len(t, res.ValidatorUpdates, 1)
+	require.True(t, val.PubKey.Equal(res.ValidatorUpdates[0].PubKey))
+	require.Equal(t, int64(30), res.ValidatorUpdates[0].Power)
+
+	_, err = kvstore.Commit(ctx, &types.RequestCommit{})
+	require.NoError(t, err)
+	valsEqual(t, []types.ValidatorUpdate{{PubKey: val.PubKey, Power: 30}}, kvstore.getValidators())
+}
+
+func TestValUpdatesDuplicateMisbehaviorDifferentPowers(t *testing.T) {
+	ctx := t.Context()
+	kvstore := NewInMemoryApplication()
+	_, misbehavior := initValidatorWithMisbehavior(t, kvstore, 10)
+
+	// A validator may have committed duplicate votes at heights where its
+	// recorded power differed. The last misbehavior in the block wins.
+	earlier := misbehavior
+	earlier.Validator.Power = 10
+	later := misbehavior
+	later.Validator.Power = 8
+
+	res, err := kvstore.FinalizeBlock(ctx, &types.RequestFinalizeBlock{
+		Height:      1,
+		Misbehavior: []types.Misbehavior{earlier, later},
+	})
+	require.NoError(t, err)
+	require.Len(t, res.ValidatorUpdates, 1)
+	require.Equal(t, int64(7), res.ValidatorUpdates[0].Power)
+}
+
+func TestValUpdatesMisbehaviorAndValidatorTx(t *testing.T) {
+	ctx := t.Context()
+	kvstore := NewInMemoryApplication()
+	val, misbehavior := initValidatorWithMisbehavior(t, kvstore, 10)
+
+	tx := MakeValSetChangeTx(val.PubKey, 20)
+	res, err := kvstore.FinalizeBlock(ctx, &types.RequestFinalizeBlock{
+		Height:      1,
+		Txs:         [][]byte{tx},
+		Misbehavior: []types.Misbehavior{misbehavior},
+	})
+	require.NoError(t, err)
+	require.Len(t, res.ValidatorUpdates, 1)
+	require.True(t, val.PubKey.Equal(res.ValidatorUpdates[0].PubKey))
+	require.Equal(t, int64(20), res.ValidatorUpdates[0].Power)
+
+	_, err = kvstore.Commit(ctx, &types.RequestCommit{})
+	require.NoError(t, err)
+	valsEqual(t, []types.ValidatorUpdate{{PubKey: val.PubKey, Power: 20}}, kvstore.getValidators())
+}
+
+func initValidatorWithMisbehavior(t *testing.T, app *Application, power int64) (types.ValidatorUpdate, types.Misbehavior) {
+	t.Helper()
+	pubKey := make([]byte, 32)
+	pubKey[0] = 1
+	val := types.UpdateValidator(pubKey, power, "")
+	_, err := app.InitChain(t.Context(), &types.RequestInitChain{
+		Validators: []types.ValidatorUpdate{val},
+	})
+	require.NoError(t, err)
+
+	pk, err := cryptoencoding.PubKeyFromProto(val.PubKey)
+	require.NoError(t, err)
+	return val, types.Misbehavior{
+		Type: types.MisbehaviorType_DUPLICATE_VOTE,
+		Validator: types.Validator{
+			Address: pk.Address(),
+			Power:   val.Power,
+		},
+	}
 }
 
 func makeApplyBlock(

@@ -11,6 +11,8 @@
 
 ### BUG FIXES
 
+- `[abci/example/kvstore]` return at most one validator update per public key in a block, so repeated duplicate-vote evidence or validator update transactions for one validator no longer halt consensus or fail replay
+  ([\#6260](https://github.com/cometbft/cometbft/pull/6260))
 - `[abci/server]` close the responses channel when a socket connection ends so its `handleResponses` goroutine exits instead of leaking
   ([\#6111](https://github.com/cometbft/cometbft/pull/6111))
 - `[abci/types]` support `ml_dsa_65` and `secp256k1eth` keys in `UpdateValidator` instead of panicking with "key type not supported"
